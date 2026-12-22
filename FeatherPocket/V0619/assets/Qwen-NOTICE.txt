@@ -1,0 +1,1 @@
+Qwen/Qwen2.5-0.5B-Instruct, Alibaba Cloud. ONNX INT8 conversion by onnx-community/Qwen2.5-0.5B-Instruct, revision 22942cb7d7ba4cc81bb4673549ca4d4614469b5e. Vocabulary repacked as byte strings for Android. See Qwen-LICENSE.txt.

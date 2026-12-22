@@ -1,0 +1,10 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>带货精灵 · 双语试听</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.65 system-ui;background:#f1f5f4;color:#123932;margin:auto;max-width:1040px;padding:4vw}header{letter-spacing:.1em;color:#07766b}h1{font-size:clamp(25px,4vw,38px);margin:6px 0 20px}section{display:grid;grid-template-columns:1.5fr 1fr;gap:20px}article{background:white;border-radius:20px;padding:20px;margin-bottom:16px}h2{font-size:18px;margin:0}p{color:#42635d;margin:8px 0}audio,video{width:100%;border-radius:14px}video{max-height:72vh;background:#173c35}a{display:inline-block;border-radius:20px;background:#076757;color:white;padding:8px 16px;text-decoration:none}label{font-weight:600} @media(max-width:720px){section{display:block}}
+</style><header>带货精灵 / V0.6.25</header><h1>中英双语 · 离线试听</h1>
+<section><main><article><h2>美式英语女声</h2><p lang="en">Looking for a pair of wireless earbuds? Take a closer look at these white earbuds and their charging case. Check the details before you order.</p>
+<label>Maple · 默认英文<audio controls src="results/Maple.wav"></audio></label><label>Sol<audio controls src="results/Sol.wav"></audio></label></article>
+<article><h2>清亮讲解 + Maple</h2><p>大家好，今天来看看这款 AirPods Pro。<br>Take a closer look at these white earbuds. The charging case fits in your pocket.<br>喜欢这种入耳式设计，记得先确认手机是否兼容。</p><audio controls src="results/Bilingual.wav"></audio></article>
+<article><h2>中文 · 高音俏皮</h2><p>通勤路上想听首歌？看看这副白色蓝牙耳机。打开充电盒，左右两只一目了然。</p><audio controls src="results/Chinese.wav"></audio></article></main>
+<aside><video controls playsinline src="results/Bilingual.mp4"></video><p>安卓离线生成 · 1.2× 语速 · 50 帧</p><a href="带货精灵-0.6.25.apk">安卓安装包</a></aside></section>
+<script>const all=[...document.querySelectorAll('audio,video')];for(const el of all)el.onplay=()=>all.forEach(other=>{if(el!==other)other.pause()})</script></html>

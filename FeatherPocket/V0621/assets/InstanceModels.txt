@@ -1,0 +1,8 @@
+Instance model assets used by FeatherPocket V0.6.3 (local testing)
+ONNX weights retained as downloaded. See AGPL-3.0.txt and the upstream licensing information at https://www.ultralytics.com/license
+YOLO11n-seg (Ultralytics, ONNX export hosted by Mobilint)
+https://huggingface.co/mobilint/YOLO11n-seg/tree/59e25f916af881c6ee4c43f1c86a03a6f273c3a4
+yolo11n-seg.onnx SHA-256 DCBABBDC3D9EF9D52D0FD0178D2FCC9558A18D59257001DA4C474E841385203B
+FastSAM-s (FastSAM authors, Ultralytics export hosted by SpatialHub)
+https://huggingface.co/SpatialHub/fastsam-onnx/tree/47e724babb1a5877368a218b76f04b0443eef077
+fastsam-s.onnx SHA-256 54FC73DF090C358B314C5487A8D85BC12CE34EF067337123F43563B84B664FF1
