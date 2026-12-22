@@ -16,4 +16,4 @@ tools/voices.py 从本机 Kokoro 多语言包生成精简资源。音色序号�
     adb pull /sdcard/Android/data/cn.feather.pocket.lab625/files/language/. results/
     python verify.py
 
-LanguageTest.java 可通过 javac 与 src/Bilingual.java 一起编译执行。index.html 依赖 results 下的试听文件和本地安装包。
+LanguageTest.java 可通过 javac 与 src/Bilingual.java 一起编译执行。

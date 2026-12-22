@@ -1,8 +1,0 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.feather.test621">
-<uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
-<application android:hasCode="true"/>
-<instrumentation android:name="cn.feather.pocket.Check621" android:targetPackage="cn.feather.pocket.lab621"/>
-</manifest>
-
-
-
