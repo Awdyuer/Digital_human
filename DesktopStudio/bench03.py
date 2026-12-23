@@ -1,6 +1,6 @@
 import sys, time
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parent/'WindowsV03/app'))
+sys.path.insert(0,str(Path(__file__).resolve().parent/'WindowsV031/app'))
 from batch import *
 project=projector()
 print(project.name)

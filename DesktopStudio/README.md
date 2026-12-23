@@ -1,12 +1,16 @@
-# 带货精灵 · Windows 桌面测试版 0.3
+# 带货精灵 · Windows 桌面测试版 0.3.1
 
-基于安卓 V0.6.26.1 的小羽素材与 FeatherTalk 权重，适用于本机 Windows 64 位。WindowsV03 文件夹内双击「带货精灵.exe」，保留旁边的 app 和 runtime。无需启动安卓模拟器。本机已验证运行，迁到其他电脑请复制整个文件夹，使用有写权限的位置。需要系统自带的 .NET Framework 4.x、微软雅黑和支持本地模型的 64 位 CPU。桌面程序不依赖手机。
+基于安卓 V0.6.26.1 的小羽素材与 FeatherTalk 权重，适用于本机 Windows 64 位。WindowsV031 文件夹内双击「带货精灵.exe」，保留旁边的 app 和 runtime。无需启动安卓模拟器。本机已验证运行，迁到其他电脑请复制整个文件夹，使用有写权限的位置。需要系统自带的 .NET Framework 4.x、微软雅黑和支持本地模型的 64 位 CPU。桌面程序不依赖手机。
+
+## 编辑器
+
+左侧点击商品与主播、口播文案、声音与配音、导出设置，或用 Ctrl+1 至 Ctrl+4 切换。可在商品与主播页点击分镜缩略图跳转。窗口高度不足 800 时收起缩略图，仍可使用中间的镜头切换按钮。生成按钮固定在右下角。作品文件夹沿用上次手动设置的路径。
 
 ## 第一次制作
 
 1. 默认载入运动鞋示例。可直接点生成视频。也可拖入商品图，支持 JPG、PNG、WebP，建议用透明 PNG。更换商品会清空旧稿。长截图建议先框选商品，再点自动抠图。还原可回到原图。
 2. 识别文字读取原图，通过核对后填入卖点。手动填写商品名称。尺寸滑块调节同框大小，独立特写单独构图。
-3. 选择主播动作。前七项为组合，后十八项为单动作。「经典棚拍」默认切换到原背景，也能单独选直播间。左侧拖动查看 12 秒构图示意，最终镜头跟随配音时长。7.2 秒以上的商品片会插入商品特写。
+3. 选择主播动作。前七项为组合，后十八项为单动作。「经典棚拍」默认切换到原背景，也能单独选直播间。在中间拖动时间轴或点击左右箭头查看 12 秒构图示意，最终镜头跟随配音时长。7.2 秒以上的商品片会插入商品特写。
 4. 可选八种本地写稿模板，采用前请核实。中文和英文建议换行分句。支持高音俏皮、清亮讲解、Maple、Sol。语速默认 1.2 倍。导入本地声音时请自行填入对应字幕，字幕按文本长度分配时间。试听会保存 WAV。
 5. 选择 25、30 或 50 fps，点击生成视频。导出 1–30 秒、1080×1920 或 720×1280、H.264 与 AAC 的 MP4。默认写入作品文件夹。可选其他保存位置，生成时可以取消。点击播放成片可使用系统播放器。
 
@@ -14,7 +18,7 @@
 
 在主界面选好背景、尺寸、字幕、文字音色、语速、音质、分辨率和帧率，再点右上角「批量生成」。可加入五件示例，也可一次选择多张图片。双击每行的名称、口播稿进行修改，选择动作和是否自动抠图。批处理使用文字配音，不会把单条模式导入的声音套给所有商品。
 
-批量队列只加载一次 Kokoro，生成当前视频时提前合成后续配音。每次只渲染一条。失败的商品会记入作品文件夹的批量记录，其他商品继续。取消会保留已经完成的视频。队列保留到退出。样片预览.html 提供已生成五件示例的逐帧回看，移动时请保持预览页、预览、作品三个项目的相对位置。
+批量队列只加载一次 Kokoro，生成当前视频时提前合成后续配音。每次只渲染一条。失败的商品会记入作品文件夹的批量记录，其他商品继续。取消会保留已经完成的视频。队列保留到退出。
 
 ## 画质与硬件
 
@@ -38,4 +42,4 @@ GPU 优先模式用 DirectML 跑两个口型模型，兼容的 NVIDIA 设备上�
 
 ## 源码构建
 
-源码在 DesktopStudio。使用 Python 3.11。在源码目录运行 python -m pip install --no-deps --target gpu_deps onnxruntime-directml==1.22.0 imageio-ffmpeg==0.6.0，再运行 python package.py。沿用本机 FeatherPocket/V0626、V0624 和 .offline 的资源。仅更新代码可运行 python package.py --code。完整打包后运行 WindowsV03/runtime/python.exe WindowsV03/app/batch.py --five 可离线生成五条样片。python inspect02.py 和 python gallery02.py 用于本机解码检查和制作预览页，另需 PyAV。train_detail.py 仅用于重新训练，在本机先运行 train_detail.py 获取 detail.pt，再用 train03.py 读取 lab614/raw 和 qc 及 lab616/cuts.json。hands03.py 使用本机 MediaPipe 预先计算手部轨迹。包内已含 lip_detail03.onnx（运行时名 lip_detail.onnx）和 hands03.npy。
+源码在 DesktopStudio。使用 Python 3.11。在源码目录运行 python -m pip install --no-deps --target gpu_deps onnxruntime-directml==1.22.0 imageio-ffmpeg==0.6.0，再运行 python package.py。沿用本机 FeatherPocket/V0626、V0624 和 .offline 的资源。仅更新代码可运行 python package.py --code。完整打包后运行 WindowsV031/runtime/python.exe WindowsV031/app/batch.py --five 可离线生成五条样片。python inspect02.py 和 python gallery02.py 用于本机解码检查和制作预览页，另需 PyAV。train_detail.py 仅用于重新训练，在本机先运行 train_detail.py 获取 detail.pt，再用 train03.py 读取 lab614/raw 和 qc 及 lab616/cuts.json。hands03.py 使用本机 MediaPipe 预先计算手部轨迹。包内已含 lip_detail03.onnx（运行时名 lip_detail.onnx）和 hands03.npy。

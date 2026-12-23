@@ -1,9 +1,9 @@
 from pathlib import Path
 import json,shutil
-folder=Path('WindowsV03')
+folder=Path('WindowsV031')
 meta=[]
 for name in ('红色运动鞋','蓝牙耳机','折叠椅','太阳能灯','牙刷'):
-    p=Path('review03')/(name+'.json')
+    p=Path('review031')/(name+'.json')
     if not p.exists():continue
     meta.append(json.loads(p.read_text('utf8')))
     dst=folder/'预览';dst.mkdir(exist_ok=True)

@@ -1,11 +1,11 @@
-"""Run with WindowsV03/runtime/python.exe from DesktopStudio."""
+"""Run with WindowsV031/runtime/python.exe from DesktopStudio."""
 import sys
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parent/'WindowsV03/app'))
+sys.path.insert(0,str(Path(__file__).resolve().parent/'WindowsV031/app'))
 from batch import *
 
 def verify():
-    folder=Path('review03').resolve()
+    folder=Path('review031').resolve()
     folder.mkdir(exist_ok=True)
     cfg=dict(out=str(folder),gpu=False,height=1920,detail=True,fps=50,zh=17,en=0,tone=1,studio=False,sub=True,size=100,speed=1.2,name='蓝牙耳机',text='出门带上蓝牙耳机',mix='左托展示')
     item=load_image(examples()[1][0])

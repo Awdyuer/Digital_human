@@ -199,7 +199,7 @@ def _export(cfg,item,progress,check,preview=False):
         wav,pcm=audio(dict(cfg,_warmup=not preview),folder,check);check()
         if preview:wav.rename(target);return target
         progress(5,'分析发音与镜头')
-        fps=cfg['fps'];duration=len(pcm)/16000;count=int(np.ceil(duration*fps))
+        fps=cfg['fps'];duration=len(pcm)/16000;count=(len(pcm)*fps+15999)//16000
         scene=Scene(cfg,item,duration,pcm)
         gpu=cfg.get('gpu',True)
         res='1080x1920' if cfg.get('height',1920)==1920 else '720x1280'

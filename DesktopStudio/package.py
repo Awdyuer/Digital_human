@@ -1,7 +1,7 @@
 from pathlib import Path
 import shutil,sys,subprocess
 src=Path(__file__).resolve().parent
-dst=src/'WindowsV03'
+dst=src/'WindowsV031'
 app=dst/'app'
 rt=dst/'runtime'
 py=Path(sys.base_prefix);lib=py/'Lib';site=lib/'site-packages'
@@ -36,7 +36,7 @@ if '--code' not in sys.argv:
         copy(product,app/'examples'/product.name)
 copy(src/'hands03.npy',app/'hands03.npy')
 copy(src/'lip_detail03.onnx',app/'assets/lip_detail.onnx')
-for name in ('engine.py','compose.py','speech.py','studio.py','writing.py','cloud.py','batch.py','accelerate.py','contact.py'):
+for name in ('engine.py','compose.py','speech.py','studio.py','writing.py','cloud.py','batch.py','accelerate.py','contact.py','aqua.py'):
     if (src/name).exists():copy(src/name,app/name)
 if (src/'README.md').exists():copy(src/'README.md',dst/'使用说明.md')
 if (src/'Launcher.cs').exists():
