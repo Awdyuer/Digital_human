@@ -58,7 +58,7 @@ class Job(QThread):
 class Studio(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('带货精灵  ·  Windows 离线工作室 V0.2');self.resize(1130,840);self.setMinimumSize(925,655)
+        self.setWindowTitle('带货精灵  ·  Windows 离线工作室 V0.3');self.resize(1130,840);self.setMinimumSize(925,655)
         self.setAcceptDrops(True)
         self.pref=QSettings('FeatherPocket','StudioPC02')
         self.out=self.pref.value('out',str(ROOT.parent/'作品'))
@@ -67,7 +67,7 @@ class Studio(QWidget):
         self.rows=[];self.batchBtn=btn('批量生成',self.open_batch,'accent')
         self.keys=['',''];self.models=['deepseek-flash','qwen3-vl-flash']
         self.cloudButton=btn('云端工具',self.cloud_dialog)
-        outer.addLayout(row(lab('带货精灵','brand'),lab('  /   视频工作室','muted'),1,lab('●   本机离线   ·   V0.2','chip'),self.batchBtn,self.cloudButton,btn('作品文件夹',self.folder)))
+        outer.addLayout(row(lab('带货精灵','brand'),lab('  /   视频工作室','muted'),1,lab('●   本机离线   ·   V0.3','chip'),self.batchBtn,self.cloudButton,btn('作品文件夹',self.folder)))
         split=QHBoxLayout();outer.addLayout(split,1);split.setSpacing(18)
         left=QFrame();left.setObjectName('stage');split.addWidget(left,4)
         l=QVBoxLayout(left);l.setContentsMargins(16,15,16,16);l.setSpacing(12)
@@ -93,7 +93,7 @@ class Studio(QWidget):
         self.mix=combo(list(MIX)+list(SINGLE),1);self.bg=combo(['直播间','原背景']);self.fps=combo(['25 fps','30 fps','50 fps'],2)
         v.addLayout(row(lab('02   主播与镜头','heading'),1,lab('小羽  ·  7 组组合 / 18 个单动作','muted')))
         self.res=combo(['1080p','720p']);self.device=combo(['自动 · GPU 优先','仅 CPU'])
-        self.hd=QCheckBox('口型增强 · 2×');self.hd.setChecked(True)
+        self.hd=QCheckBox('高清口型 · 2×');self.hd.setChecked(True)
         v.addLayout(row(self.mix,self.bg,self.res,self.fps))
         v.addLayout(row(self.device,self.hd,1))
         self.res.currentTextChanged.connect(lambda t:self.spec.setText('9 : 16   /   '+t))

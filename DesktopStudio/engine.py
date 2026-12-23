@@ -18,7 +18,7 @@ cv.setNumThreads(3)
 def net(name,gpu=False):
     opt=ort.SessionOptions();opt.intra_op_num_threads=3
     path=A/(name+'.onnx')
-    if name=='lip_detail' and not path.exists():path=ROOT/path.name
+    if name=='lip_detail' and not path.exists():path=ROOT/'lip_detail03.onnx'
     providers=['CPUExecutionProvider']
     if gpu and 'DmlExecutionProvider' in ort.get_available_providers():
         opt.enable_mem_pattern=False
@@ -79,6 +79,10 @@ def read_text(b):
 
 def plan(name,seconds,product):
     n=min(6,1+sum(seconds>=s for s in [4,8,12,17,22]))
+    if name in SINGLE:
+        # Do not restart a sustained gesture at each automatic edit.
+        n=max(1,int(np.ceil(seconds/9.85)))
+        if product and seconds>=7.2:n=max(n,2)
     seq=MIX[name] if name in MIX else [SINGLE[name]]*6
     ids=seq[:n] if n<3 else seq[:n-1]+[seq[-1]]
     detail=min(1.76,seconds/7) if product and seconds>=7.2 else 0
@@ -104,6 +108,8 @@ class Take:
     def __init__(self,a,room,length):
         self.a=a;self.room=room
         self.start=min([0,0,0,0,0,0,0,14,12,0,10,12,34,20,12,112,76,21,69][a]/25,max(0,9.9-length))
+        if not room and a in (1,3) and length<2:
+            self.start=min(9.9-length, (1.48 if a==1 else .88))
         self.lip=np.fromfile(A/f'lip{a}.dat','>f4').reshape(240,42)
         self.flow=np.memmap(A/f'warp{a}.bin',np.int8,'r',shape=(239,2,80,46,2))
         self.cache={}
@@ -174,13 +180,13 @@ class Mouth:
         tilt=np.clip((p[21]-p[1])/max(.18,p[20]-p[0]),-.37,.37)
         center=np.clip(p[10]*.7,-.04,.04)
         left,right=np.clip([(center-p[0])/.192,(p[20]-center)/.192],.42,1.1)
-        yy,xx=np.mgrid[:w,:w].astype('f');xx=(xx+x-mx)/w;yy=(yy+y-my)/w
+        yy,xx=np.ogrid[:w,:w];xx=xx.astype('f');yy=yy.astype('f');xx=(xx+x-mx)/w;yy=(yy+y-my)/w
         dx=xx-risk*center
         u=71.5+152*dx/(1+risk*(np.where(dx<0,left,right)-1))
         v=np.maximum(32.8,48.7+152*(yy-risk*tilt*xx))
         if self.detail is not None:
             u=u*2+.5;v=v*2+.5
-        pred=cv.remap(out,u.astype('f'),v.astype('f'),cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE)
+        pred=cv.remap(out,np.broadcast_to(u,(w,w)).astype('f'),v.astype('f'),cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE)
         ring=np.rint((p[:40].reshape(-1,2)*w)+[mx-x,my-y]).astype('i')
         mask=np.zeros((w,w),np.uint8)
         cv.fillPoly(mask,[ring],255)
@@ -188,7 +194,7 @@ class Mouth:
         pigment=(pred[:,:,2]-pred[:,:,1]>.20*255)&(abs(xx)<.22)&(abs(yy)<.145)
         mask[pigment]=255
         r=max(2,round(w*.044));mask=cv.dilate(mask,cv.getStructuringElement(cv.MORPH_ELLIPSE,(2*r+1,2*r+1)))
-        a=cv.GaussianBlur(mask,(0,0),max(1,.019*w))/255.
+        a=cv.GaussianBlur(mask.astype('f'),(0,0),max(1,.019*w))/255.
         a*=smooth((yy-min(p[41]+.009,p[11]-.05))/.042)
         a*=smooth(np.minimum(xx-p[0]+.092-.043*smooth((-yaw-.12)/.21),p[20]-xx+.092-.043*smooth((yaw-.12)/.21))/.048)
         edge=(abs(xx)>.245)&(abs(xx)<.29)&(abs(yy)<.08)

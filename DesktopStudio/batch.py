@@ -10,6 +10,17 @@ def examples():
     return [(str(folder/(code+'.png')),name,text,mix,False) for code,name,text,mix in EXAMPLES]
 
 def batch(cfg,rows,progress,check):
+    if len(rows)<2:return run_rows(cfg,rows,progress,check)
+    out=Path(cfg['out']).resolve();out.mkdir(exist_ok=True,parents=True)
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        req=Path(tmp)/'queue.json'
+        req.write_text(json.dumps([dict(text=row[2],speed=cfg['speed'],zh=cfg['zh'],en=cfg['en']) for row in rows]),'utf8')
+        proc=subprocess.Popen([sys.executable,str(ROOT/'speech.py'),str(req)],creationflags=0x08000000,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:return run_rows(cfg,rows,progress,check,proc,req.parent)
+        finally:
+            if proc.poll() is None:proc.kill();proc.wait()
+
+def run_rows(cfg,rows,progress,check,proc=None,folder=None):
     report=[];total=len(rows)
     for i,(path,name,text,mix,auto) in enumerate(rows):
         check()
@@ -21,6 +32,17 @@ def batch(cfg,rows,progress,check):
         try:
             im=load_image(path)
             if auto:im=cut(im)
+            if proc is not None:
+                step(1,'准备批量配音和口型模型')
+                source=folder/f'{i}.wav'
+                error=source.with_suffix('.err')
+                if i==0 and cfg.get('gpu',True):
+                    try:networks(True,cfg.get('detail',True))
+                    except Exception:pass
+                while not source.exists() and not error.exists() and proc.poll() is None:
+                    check();time.sleep(.1)
+                if error.exists():raise ValueError(error.read_text('utf8'))
+                if source.exists():current['audio']=str(source)
             target=export(current,im,step,check)
             record=dict(name=name,video=target.name,backend=current['backend'],seconds=round(time.monotonic()-start,2))
         except InterruptedError:raise

@@ -1,7 +1,7 @@
 from pathlib import Path
 import numpy as np,cv2 as cv,av,json,sys
-root=Path('WindowsV02/作品')
-dest=Path('review02');dest.mkdir(exist_ok=True)
+root=Path('WindowsV03/作品')
+dest=Path('review03');dest.mkdir(exist_ok=True)
 def writejpg(path,image):Path(path).write_bytes(cv.imencode('.jpg',image)[1].tobytes())
 results=[]
 for p in sorted(root.glob('*.mp4')):
