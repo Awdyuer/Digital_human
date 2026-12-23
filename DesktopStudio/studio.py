@@ -6,6 +6,8 @@ from PySide6.QtGui import QImage,QPixmap,QIcon,QColor,QPainter,QPolygon,QFont
 from compose import *
 from writing import *
 import cloud
+from batch import batch,examples
+from PySide6.QtWidgets import QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView
 def pix(im):
     img=cv.cvtColor(im,cv.COLOR_BGRA2RGBA if im.shape[2]==4 else cv.COLOR_BGR2RGBA)
     return QPixmap.fromImage(QImage(img.data,img.shape[1],img.shape[0],img.strides[0],QImage.Format_RGBA8888).copy())
@@ -56,20 +58,21 @@ class Job(QThread):
 class Studio(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('带货精灵  ·  Windows 离线工作室');self.resize(1130,840);self.setMinimumSize(925,655)
+        self.setWindowTitle('带货精灵  ·  Windows 离线工作室 V0.2');self.resize(1130,840);self.setMinimumSize(925,655)
         self.setAcceptDrops(True)
-        self.pref=QSettings('FeatherPocket','StudioPC')
+        self.pref=QSettings('FeatherPocket','StudioPC02')
         self.out=self.pref.value('out',str(ROOT.parent/'作品'))
         self.photo=self.original=load_image(DEMO);self.job=None;self.last=None;self.frame=None
         outer=QVBoxLayout(self);outer.setContentsMargins(24,16,24,18);outer.setSpacing(14)
+        self.rows=[];self.batchBtn=btn('批量生成',self.open_batch,'accent')
         self.keys=['',''];self.models=['deepseek-flash','qwen3-vl-flash']
         self.cloudButton=btn('云端工具',self.cloud_dialog)
-        outer.addLayout(row(lab('带货精灵','brand'),lab('  /   视频工作室','muted'),1,lab('●   本机离线   ·   CPU','chip'),self.cloudButton,btn('作品文件夹',self.folder)))
+        outer.addLayout(row(lab('带货精灵','brand'),lab('  /   视频工作室','muted'),1,lab('●   本机离线   ·   V0.2','chip'),self.batchBtn,self.cloudButton,btn('作品文件夹',self.folder)))
         split=QHBoxLayout();outer.addLayout(split,1);split.setSpacing(18)
         left=QFrame();left.setObjectName('stage');split.addWidget(left,4)
         l=QVBoxLayout(left);l.setContentsMargins(16,15,16,16);l.setSpacing(12)
         self.badge=lab('构图预览','light')
-        l.addLayout(row(self.badge,1,lab('9 : 16   /   720p','soft')))
+        self.spec=lab('9 : 16   /   1080p','soft');l.addLayout(row(self.badge,1,self.spec))
         self.screen=QLabel();self.screen.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored);self.screen.setAlignment(Qt.AlignCenter)
         l.addWidget(self.screen,1)
         self.thumbtime=slider(0,99,6);self.thumbtime.valueChanged.connect(self.refresh)
@@ -89,7 +92,11 @@ class Studio(QWidget):
         v=card(stack)
         self.mix=combo(list(MIX)+list(SINGLE),1);self.bg=combo(['直播间','原背景']);self.fps=combo(['25 fps','30 fps','50 fps'],2)
         v.addLayout(row(lab('02   主播与镜头','heading'),1,lab('小羽  ·  7 组组合 / 18 个单动作','muted')))
-        v.addLayout(row(self.mix,self.bg,self.fps))
+        self.res=combo(['1080p','720p']);self.device=combo(['自动 · GPU 优先','仅 CPU'])
+        self.hd=QCheckBox('口型增强 · 2×');self.hd.setChecked(True)
+        v.addLayout(row(self.mix,self.bg,self.res,self.fps))
+        v.addLayout(row(self.device,self.hd,1))
+        self.res.currentTextChanged.connect(lambda t:self.spec.setText('9 : 16   /   '+t))
         v=card(stack)
         self.sub=QCheckBox('动态字幕');self.sub.setChecked(True)
         self.source=combo(['文字配音','本地音频'])
@@ -130,7 +137,7 @@ class Studio(QWidget):
         self.audioRow.setVisible(bool(n))
         for el in [self.speed,self.en,self.zh,self.rate]:el.setEnabled(not n)
     def cfg(self):
-        return dict(text=self.script.toPlainText().strip(),mix=self.mix.currentText(),studio=self.bg.currentIndex()==0,name=self.name.text().strip(),
+        return dict(height=1920 if not self.res.currentIndex() else 1280,gpu=not self.device.currentIndex(),detail=self.hd.isChecked(),text=self.script.toPlainText().strip(),mix=self.mix.currentText(),studio=self.bg.currentIndex()==0,name=self.name.text().strip(),
             fps=int(self.fps.currentText()[:2]),size=self.scale.value(),tone=self.tone.currentIndex(),speed=self.speed.value()/10,zh=[11,17][self.zh.currentIndex()],
             en=self.en.currentIndex(),sub=self.sub.isChecked(),out=self.out,audio=self.audioPath.text() if self.source.currentIndex() else '')
     def refresh(self,*_):
@@ -142,7 +149,7 @@ class Studio(QWidget):
         if self.job:return
         try:
             self.badge.setText('构图预览')
-            self.show_frame(Scene(self.cfg(),self.photo,12).draw(self.thumbtime.value()*.12))
+            self.show_frame(Scene(dict(self.cfg(),height=1280),self.photo,12).draw(self.thumbtime.value()*.12))
         except Exception as e:self.status.setText(str(e))
     def show_frame(self,img):
         self.frame=pix(img);self.fit()
@@ -221,10 +228,50 @@ class Studio(QWidget):
         if p:self.out=p;self.pref.setValue('out',p);self.output.setToolTip(p);self.status.setText('保存到 '+p)
     def play_last(self):
         if self.last and self.last.exists():os.startfile(self.last)
+    def open_batch(self):
+        d=QDialog(self);d.setWindowTitle("批量生成 · 独立商品与文案");d.resize(980,580)
+        v=QVBoxLayout(d);v.setSpacing(12)
+        table=QTableWidget(0,5);table.setHorizontalHeaderLabels(["图片","商品名","口播稿 · 双击编辑","动作","抠图"])
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.horizontalHeader().setSectionResizeMode(2,QHeaderView.Stretch)
+        for i,w in [(0,130),(1,145),(3,140),(4,58)]:table.setColumnWidth(i,w)
+        table.setStyleSheet("QTableWidget { background:white;gridline-color:#dfe7ec;selection-background-color:#dcf4eb;selection-color:#163b39; }")
+        def append(rows):
+            for path,name,text,mix,auto in rows:
+                n=table.rowCount();table.insertRow(n);table.setRowHeight(n,53)
+                file=QTableWidgetItem(Path(path).name);file.setData(Qt.UserRole,path);file.setToolTip(path)
+                file.setFlags(file.flags()&~Qt.ItemIsEditable);table.setItem(n,0,file)
+                table.setItem(n,1,QTableWidgetItem(name));table.setItem(n,2,QTableWidgetItem(text))
+                m=combo(list(MIX)+list(SINGLE));m.setCurrentText(mix);table.setCellWidget(n,3,m)
+                c=QCheckBox();c.setChecked(auto);table.setCellWidget(n,4,c)
+        def add_files():
+            files=QFileDialog.getOpenFileNames(d,'选择多张商品图','','图片 (*.png *.jpg *.jpeg *.webp *.bmp)')[0]
+            append([(f,Path(f).stem,draft(Path(f).stem,'','',self.stylePick.currentIndex()),self.mix.currentText(),False) for f in files])
+        def remove():
+            for r in sorted({i.row() for i in table.selectedIndexes()},reverse=True):table.removeRow(r)
+        def read():
+            return [(table.item(i,0).data(Qt.UserRole),table.item(i,1).text().strip(),table.item(i,2).text().strip(),table.cellWidget(i,3).currentText(),table.cellWidget(i,4).isChecked()) for i in range(table.rowCount())]
+        def submit():
+            rows=read()
+            if not rows or any(not r[1] or not r[2] for r in rows):
+                QMessageBox.information(d,'请核对','请先添加商品，并填写每行的商品名和口播稿。');return
+            d.accept()
+        append(self.rows)
+        v.addLayout(row(btn('添加多张图片',add_files,'accent'),btn('加入五件示例',lambda:append(examples())),btn('移除选中',remove),1,btn('清空',lambda:table.setRowCount(0))))
+        v.addWidget(lab('按顺序逐条合成。导入图片后请核对文件名生成的草稿。勾选抠图可去除图片背景。','muted'))
+        v.addWidget(table)
+        cfg=self.cfg()
+        v.addWidget(lab(f"共用主界面的文字音色、语速、字幕和尺寸   ·   {self.bg.currentText()}   /   {self.res.currentText()}   /   {cfg['fps']} fps   /   {self.device.currentText()}"))
+        v.addLayout(row(lab('关闭窗口后保留本次列表，退出程序后清空','muted'),1,btn('返回',d.reject),btn('开始批量生成',submit,'primary')))
+        if '--batch-test' in sys.argv:
+            append(examples());QTimer.singleShot(500,lambda:(d.grab().save(str(ROOT.parent/'批量预览.png')),d.reject()))
+        ok=d.exec();self.rows=read()
+        if ok:self.run('准备队列',lambda p,c:batch(cfg,self.rows,p,c),'batch')
     def render(self,preview):
         cfg=self.cfg();photo=self.photo
         if self.source.currentIndex() and not cfg['audio']:return self.status.setText('请选择音频文件')
         if not cfg['audio'] and not cfg['text']:return self.status.setText('请填写口播稿')
+        self.currentConfig=cfg
         self.run('准备中',lambda p,c:export(cfg,photo,p,c,preview),'listen' if preview else 'export')
     def stop(self):
         if self.job:self.job.requestInterruption();self.status.setText('正在停止…')
@@ -233,7 +280,7 @@ class Studio(QWidget):
         self.timer.stop();self.kind=kind;self.status.setText(msg);self.busy(True)
         self.job=Job(task);self.job.progress.connect(self.progress);self.job.finished.connect(self.finish);self.job.start()
     def busy(self,on):
-        for w in (self.cloudButton,self.scroll,self.thumbtime,self.go,self.output):w.setEnabled(not on)
+        for w in (self.batchBtn,self.cloudButton,self.scroll,self.thumbtime,self.go,self.output):w.setEnabled(not on)
         self.bar.setValue(0);self.bar.setVisible(on);self.cancel.setVisible(on)
     def progress(self,n,text,b):
         self.status.setText(text);self.bar.setValue(n)
@@ -242,6 +289,12 @@ class Studio(QWidget):
         job=self.job;self.job=None;self.busy(False);job.deleteLater();result=job.result
         if job.error:self.status.setText(job.error);self.refresh();return
         self.status.setText('处理完成')
+        if self.kind=='batch':
+            good=[r for r in result if 'video' in r];failed=[r for r in result if 'error' in r]
+            self.status.setText(f'批量完成 · 成功 {len(good)} 条，失败 {len(failed)} 条。详情见作品文件夹。')
+            self.badge.setText('批量完成')
+            if good:self.last=Path(self.out)/good[-1]['video'];self.play.setEnabled(True)
+            if failed:QMessageBox.warning(self,'部分任务未完成',chr(10).join(r['name']+' · '+r['error'] for r in failed[:8]))
         if self.kind=='draft':self.review('核对云端草稿',result,self.script.setPlainText)
         if self.kind=='vision':self.review('核对品名和特点',result,self.apply_vision)
         if self.kind=='cut':self.photo=result;self.refresh()
@@ -254,7 +307,7 @@ class Studio(QWidget):
             self.status.setText('正在试听 · '+result.name)
         if self.kind=='export':
             self.last=result;self.play.setEnabled(True);self.badge.setText('导出完成')
-            self.status.setText('已保存 · '+result.name)
+            self.status.setText('已保存 · '+self.currentConfig.get('backend','')+' · '+result.name)
     def closeEvent(self,e):
         if self.job:self.stop();e.ignore()
         else:e.accept()
@@ -302,6 +355,8 @@ def run():
     studio=Studio()
     size=app.primaryScreen().availableGeometry()
     studio.resize(min(1160,size.width()-48),min(860,size.height()-54));studio.show()
+    if '--batch-test' in sys.argv:
+        QTimer.singleShot(300,lambda:(studio.open_batch(),app.quit()))
     if os.getenv("FEATHER_DESKTOP_SMOKE")=="1":
         def check_export():
             if studio.job:return
@@ -309,7 +364,7 @@ def run():
             (ROOT.parent/"smoke-result.txt").write_text(studio.status.text(),encoding="utf8")
             app.exit(0 if studio.last else 2)
         timer=QTimer(studio);timer.timeout.connect(check_export)
-        studio.out=str(ROOT.parent/"作品");studio.fps.setCurrentIndex(0)
+        studio.out=str(ROOT.parent/"作品");studio.fps.setCurrentIndex(0);studio.device.setCurrentIndex(1)
         studio.zh.setCurrentIndex(0);studio.en.setCurrentIndex(1)
         studio.script.setPlainText("看看这双运动鞋。Hello there!")
         studio.go.click();timer.start(300)
@@ -323,5 +378,3 @@ if __name__=='__main__':
     try:sys.exit(run())
     except Exception:
         (ROOT.parent/'运行日志.txt').write_text(traceback.format_exc(),'utf8');raise
-
-

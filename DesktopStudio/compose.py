@@ -28,34 +28,38 @@ def audio(cfg,folder,check):
     if pcm.std()<.0001:raise ValueError('未检测到有效声音')
     return wav,pcm
 
-@lru_cache(1)
-def room():
-    b=asset('studio.png');i=round(len(b)*.661)
-    return np.vstack((cv.resize(b[:i],(720,795)),cv.resize(b[i:],(720,465))))
+@lru_cache(4)
+def room(q,floor=False):
+    b=asset('floor.png' if floor else 'studio.png')
+    if floor:return cv.resize(b,(int(720*q),int(1280*q)))
+    i=round(len(b)*.661);top=round(795*q)
+    return np.vstack((cv.resize(b[:i],(int(720*q),top)),cv.resize(b[i:],(int(720*q),int(1280*q)-top))))
 def paste(b,item,cx,foot,span,cap,shadow):
+    H,W=b.shape[:2];q=W/720
+    cx,foot,span,cap=[round(t*q) for t in (cx,foot,span,cap)]
     h,w=item.shape[:2];s=min(span/w,cap/h)
     w=max(2,round(w*s));h=max(2,round(h*s))
-    cx=int(np.clip(cx,w//2,720-(w+1)//2));foot=int(np.clip(foot,h,1259))
+    cx=int(np.clip(cx,w//2,W-(w+1)//2));foot=int(np.clip(foot,h,H-1))
     x=cx-w//2;y=foot-h
     if shadow:
         for r,v in [(w*.53,.15),(w*.33,.24)]:
-            sl=b[foot-40:min(1260,foot+40)]
-            g=cv.getGaussianKernel(720,max(2,r*.62)).ravel()
-            xx=np.roll(g,cx-360);yy=cv.getGaussianKernel(80,max(3,r*.047))[:len(sl)]
+            sl=b[foot-40:min(H,foot+40)]
+            g=cv.getGaussianKernel(W,max(2,r*.62)).ravel()
+            xx=np.roll(g,cx-W//2);yy=cv.getGaussianKernel(80,max(3,r*.047))[:len(sl)]
             sh=yy*xx;sl[:]=sl*(1-v*sh/sh.max())[:,:,None]
     it=cv.resize(item,(w,h),interpolation=cv.INTER_AREA if s<1 else cv.INTER_LINEAR)
     alpha=it[:,:,3:]/255.
     tile=b[y:foot,x:x+w];tile[:]=tile*(1-alpha)+it[:,:,:3]*alpha
 def width(name):
-    for key,value in [('戒指|耳钉',72),('魔方|耳机|airpod|rubik|耳塞|口红',104),('牙刷|手机|水杯|phone',165),('蒸锅|饭煲|空气炸锅|steamer',360),('椅|行李箱|chair',400),('太阳能|solar',294)]:
+    for key,value in [('戒指|耳钉',72),('魔方|耳机|airpod|rubik|耳塞|口红',104),('牙刷|toothbrush',238),('手机|水杯|phone',165),('蒸锅|饭煲|空气炸锅|steamer',360),('椅|行李箱|chair',400),('太阳能|solar',294)]:
         if re.search(key,name,re.I):return value
     return 264
 
 @lru_cache(64)
-def label(text,sz):
+def label(text,sz,q=1):
     font=ImageFont.truetype(str(Path(os.environ['WINDIR'])/'Fonts/msyhbd.ttc'),sz)
     span=round(font.getlength(text))
-    if span>630:return label(text,max(9,int(sz*620/span))) if sz>9 else label(text[:50],10)
+    if span>630*q:return label(text,max(9,int(sz*620*q/span)),q) if sz>9 else label(text[:50],10,q)
     img=Image.new('RGBA',(span+42,sz+32))
     draw=ImageDraw.Draw(img);draw.rounded_rectangle((0,0,img.width-1,img.height-1),radius=18,fill=(10,48,48,228))
     draw.text((img.width/2,img.height/2-2),text,anchor='mm',font=font,fill='white')
@@ -72,7 +76,7 @@ def captions(text):
 
 class Scene:
     def __init__(self,cfg,item,duration,pcm=None):
-        if item is not None and re.search('鞋|sneaker|shoe',cfg['name'],re.I):
+        if item is not None and re.search('鞋|sneaker|shoe|牙刷|toothbrush',cfg['name'],re.I):
             h,w=item.shape[:2]
             _,(u,v),ang=cv.minAreaRect(cv.findNonZero((item[:,:,3]>120).astype('uint8')))
             if u<v:ang+=90
@@ -94,17 +98,23 @@ class Scene:
                 self.ends=np.interp(lengths/lengths[-1]*active[-1],active,np.arange(len(active))*.04)
     def draw(self,t,mouth=None):
         cfg=self.cfg
+        q=1.5 if cfg.get('height',1920)==1920 else 1
+        W,H=int(720*q),int(1280*q)
+        floor=bool(self.item is not None and re.search('折叠椅|露营椅|folding chair',cfg['name'],re.I))
         start,end,a=next((s for s in self.shots if t<s[1]),self.shots[-1])
         phase=(t-start)/(end-start)
         if a==6:
-            b=room().copy();z=float(smooth(phase))
+            b=room(q).copy();z=float(smooth(phase))
             paste(b,self.item,360,945,480+185*z,640+200*z,True)
         else:
             if self.previous!=start:
                 self.take=Take(a,self.studio,end-start);self.previous=start
                 if mouth:mouth.tint=None
             im,g,p=self.take.sample(t-start)
-            if mouth:mouth.draw(im,g,p,t)
+            # Draw the mouth in the final pixel grid, after camera projection.
+            if mouth and not self.studio:
+                im=cv.resize(im,(W,int(1260*q)),interpolation=cv.INTER_CUBIC)
+                mouth.draw(im,np.rint(g*q).astype(int),p,t)
             _,_,w,mx,my=self.take.anchor
             if self.studio:
                 scale=np.clip(168/w,1.02,1.92)*(1+.028*smooth(phase))
@@ -112,15 +122,23 @@ class Scene:
                 if w>180:dy=max(dy,82-(my-1.55*w)*scale)
                 if a==14:scale=1.0;dx=360-mx;dy=-65
                 dy=max(dy,45-(my-1.68*w)*scale)
-                layer=cv.warpAffine(im,np.float32([[scale,0,dx],[0,scale,dy]]),(720,795))
-                b=room().copy()
+                if floor:
+                    scale=min(.75,127/w);dx=505-mx*scale;dy=934-1260*scale if a<11 else 350-my*scale
+                horizon=round((935 if floor else 795)*q)
+                layer=cv.warpAffine(im,np.float32([[scale,0,dx],[0,scale,dy]])*q,(W,horizon),flags=cv.INTER_CUBIC)
+                if mouth:
+                    geo=np.rint((g*scale+np.array([dx,dy,0,dx,dy]))*q).astype(int)
+                    mouth.draw(layer,geo,p,t)
+                b=room(q,floor).copy()
                 alpha=layer[:,:,3]
-                b[:795]=cv.blendLinear(layer[:,:,:3],b[:795],alpha.astype('f')/255,1-alpha.astype('f')/255)
+                b[:horizon]=cv.blendLinear(layer[:,:,:3],b[:horizon],alpha.astype('f')/255,1-alpha.astype('f')/255)
                 if self.item is not None:
                     s=cfg['size']/100
-                    paste(b,self.item,360,920,min(545,width(cfg['name'])*s),min(404,375*s),True)
+                    if floor:paste(b,self.item,196,963,min(370,326*s),min(540,470*s),True)
+                    else:paste(b,self.item,360,920,min(545,width(cfg['name'])*s),min(404,375*s),True)
             else:
-                b=im
+                if not mouth:im=cv.resize(im,(W,int(1260*q)),interpolation=cv.INTER_CUBIC)
+                b=cv.copyMakeBorder(im,0,H-len(im),0,0,cv.BORDER_REPLICATE)
                 if self.item is not None:
                     s=cfg['size']/100
                     if a in (1,3):
@@ -131,35 +149,60 @@ class Scene:
                     else:cx,foot=(150 if a in (1,7) else 567),575 if a<11 else 740
                     paste(b,self.item,cx,foot,min(350,width(cfg['name'])*.75*s),min(360,215*s),False)
         if self.item is not None and cfg['name']:
-            badge=label(cfg['name'][:30],24)
-            paste(b,badge,28+badge.shape[1]//2,98,badge.shape[1],badge.shape[0],False)
+            badge=label(cfg['name'][:30],int(24*q),q)
+            paste(b,badge,28+badge.shape[1]/(2*q),98,badge.shape[1]/q,badge.shape[0]/q,False)
         if self.words:
             line=self.words[min(len(self.words)-1,self.ends.searchsorted(t))]
-            title=label(line,33);paste(b,title,360,1095,title.shape[1],title.shape[0],False)
-        return cv.copyMakeBorder(b,0,20,0,0,cv.BORDER_REPLICATE)
+            title=label(line,round(33*q),q);paste(b,title,360,1095,title.shape[1]/q,title.shape[0]/q,False)
+        return b
 
-def export(cfg,item,progress,check,preview=False):
+@lru_cache(2)
+def nvenc(res):
+    probe=[str(FF),'-v','error','-f','lavfi','-i','color=s='+res+':r=50','-frames:v','2','-c:v','h264_nvenc','-f','null','-']
+    return subprocess.run(probe,creationflags=0x08000000,capture_output=True).returncode==0
+
+def _export(cfg,item,progress,check,preview=False):
     out=Path(cfg['out']);out.mkdir(exist_ok=True,parents=True)
-    target=out/('带货精灵_'+datetime.now().strftime('%Y%m%d_%H%M%S_%f')+('.wav' if preview else '.mp4'))
+    safe=re.sub(r'[^\w-]','',cfg['name'])[:22] or '口播'
+    target=out/('带货精灵_'+safe+'_'+datetime.now().strftime('%Y%m%d_%H%M%S_%f')+('.wav' if preview else '.mp4'))
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         folder=Path(tmp);progress(1,'准备配音')
         wav,pcm=audio(cfg,folder,check);check()
         if preview:wav.rename(target);return target
         progress(5,'分析发音与镜头')
         fps=cfg['fps'];duration=len(pcm)/16000;count=int(np.ceil(duration*fps))
-        scene=Scene(cfg,item,duration,pcm);mouth=Mouth(pcm)
+        scene=Scene(cfg,item,duration,pcm)
+        gpu=cfg.get('gpu',True)
+        res='1080x1920' if cfg.get('height',1920)==1920 else '720x1280'
+        hw=gpu and nvenc(res)
+        mouth=Mouth(pcm,gpu,cfg.get('detail',True))
+        dml='DmlExecutionProvider' in mouth.net.get_providers()
+        path=('DirectML' if dml else 'CPU')+' / '+('NVENC' if hw else 'x264')
+        cfg['backend']=path
+        codec=['h264_nvenc','-preset','p5','-rc','vbr','-cq','17','-b:v','0'] if hw else ['libx264','-preset','veryfast','-crf','17']
         movie=folder/'output.mp4'
-        command=[str(FF),'-v','error','-f','rawvideo','-pix_fmt','bgr24','-s','720x1280','-r',str(fps),'-i','pipe:0','-i',str(wav),'-c:v','libx264','-preset','veryfast','-crf','17','-pix_fmt','yuv420p','-threads','4','-c:a','aac','-b:a','160k','-movflags','+faststart',str(movie)]
+        command=[str(FF),'-v','error','-f','rawvideo','-pix_fmt','bgr24','-s',res,'-r',str(fps),'-i','pipe:0','-i',str(wav),'-c:v',*codec,'-pix_fmt','yuv420p','-threads','4','-c:a','aac','-b:a','160k','-movflags','+faststart',str(movie)]
         with (folder/'encode.log').open('wb') as log:
             proc=subprocess.Popen(command,stdin=subprocess.PIPE,stderr=log,creationflags=0x08000000)
             try:
                 for i in range(count):
                     check();b=scene.draw(i/fps,mouth)
                     proc.stdin.write(b.data)
-                    if i%4==0:progress(6+int(92*i/count),f'合成 {i+1} / {count}',b)
+                    if i%4==0:progress(6+int(92*i/count),f'{path}   {i+1} / {count}',cv.resize(b,(360,640)))
                 proc.stdin.close()
                 if proc.wait():raise ValueError('视频编码失败，请检查剩余磁盘空间')
             finally:
                 if proc.poll() is None:proc.kill();proc.wait()
                 proc.stdin.close()
         check();movie.rename(target);return target
+
+def export(cfg,item,progress,check,preview=False):
+    try:return _export(cfg,item,progress,check,preview)
+    except (InterruptedError,ValueError,FileNotFoundError,PermissionError):raise
+    except Exception:
+        if preview or not cfg.get('gpu',True):raise
+        check();progress(0,'加速不可用，正在切换到 CPU')
+        cpu=dict(cfg,gpu=False)
+        result=_export(cpu,item,progress,check)
+        cfg['backend']=cpu['backend']
+        return result

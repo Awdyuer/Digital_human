@@ -3,20 +3,32 @@ from pathlib import Path
 from functools import lru_cache
 import cv2 as cv
 import numpy as np
+if (Path(__file__).parent/'gpu_deps').is_dir():sys.path.insert(0,str(Path(__file__).parent/'gpu_deps'))
 import onnxruntime as ort
 from PIL import Image,ImageDraw,ImageFont,ImageOps
 
 ROOT=Path(__file__).resolve().parent
 A=ROOT/'assets' if (ROOT/'assets').is_dir() else ROOT.parent/'FeatherPocket/V0626/assets'
-FF=ROOT/'ffmpeg.exe' if (ROOT/'ffmpeg.exe').exists() else ROOT.parent/'.offline/bin/ffmpeg.exe'
+FF=ROOT/'ffmpeg.exe' if (ROOT/'ffmpeg.exe').exists() else next((ROOT/'gpu_deps/imageio_ffmpeg/binaries').glob('*.exe'), ROOT.parent/'.offline/bin/ffmpeg.exe')
 DEMO=ROOT/'shoe.png' if (ROOT/'shoe.png').exists() else ROOT.parent/'FeatherPocket/V0624/results/new/shoe.png'
 MIX={'经典棚拍':[0,3,2,1,5,4],'自然讲解':[9,14,12,7,18,16],'左右展示':[7,8,17,3,15,10],
      '近景推荐':[11,14,15,12,18,16],'卖点拆解':[12,17,2,18,8,15],'活力开场':[0,11,9,14,7,4],'下单引导':[14,13,8,12,16,5]}
 SINGLE=dict(zip('挥手开场 左托展示 强调卖点 双掌托底 点赞推荐 下方引导 右站左展 左站右展 轻移迎宾 侧身回眸 挑眉开场 掌心讲解 前倾下扫 向前递掌 双手框景 舒展收尾 交替比较 低位展示'.split(),[*range(6),*range(7,19)]))
 cv.setNumThreads(3)
-def net(name):
+def net(name,gpu=False):
     opt=ort.SessionOptions();opt.intra_op_num_threads=3
-    return ort.InferenceSession(str(A/(name+'.onnx')),opt,providers=['CPUExecutionProvider'])
+    path=A/(name+'.onnx')
+    if name=='lip_detail' and not path.exists():path=ROOT/path.name
+    providers=['CPUExecutionProvider']
+    if gpu and 'DmlExecutionProvider' in ort.get_available_providers():
+        opt.enable_mem_pattern=False
+        opt.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL
+        opt.log_severity_level=3
+        providers.insert(0,('DmlExecutionProvider',{'device_id':0}))
+    return ort.InferenceSession(str(path),opt,providers=providers)
+@lru_cache(4)
+def networks(gpu,hd):
+    return net('feathertalk_144',gpu),net('lip_detail',gpu) if hd else None
 def decode(data,mode=1):
     return cv.imdecode(np.frombuffer(data,np.uint8),mode)
 def asset(name,mode=1):return decode((A/name).read_bytes(),mode)
@@ -125,7 +137,7 @@ class Take:
 @lru_cache(1)
 def grid():return np.indices((1260,720),dtype='f')[::-1].transpose(1,2,0).copy()
 class Mouth:
-    def __init__(self,pcm):
+    def __init__(self,pcm,gpu=False,hd=True):
         self.pcm=pcm
         power=np.sqrt(np.mean(np.pad(pcm,(0,(-len(pcm))%160)).reshape(-1,160)**2,axis=1))
         quiet=(power<max(.00045,min(.011,power.max()*.026))).astype('f')
@@ -133,7 +145,7 @@ class Mouth:
         wave=(pcm-pcm.mean())/max(pcm.std(),1e-5)
         seq=net('feather_hubert').run(None,{'waveform':wave[None]})[0].reshape(-1,1024)
         self.feat=np.pad(seq,((20,25),(0,0)))
-        self.net=net('feathertalk_144')
+        self.net,self.detail=networks(gpu,hd)
         self.ref=cv.resize(asset('frontal.jpg'),(152,152))[4:-4,4:-4]
         self.tint=None
         with (A/'action9.bin').open('rb') as f:
@@ -142,7 +154,7 @@ class Mouth:
             self.closed=cv.resize(ref[y:y+w,x:x+w],(152,152))[4:-4,4:-4].astype('f')
     def draw(self,b,geo,p,t):
         _,_,w,mx,my=geo
-        x=max(0,min(720-w,mx-w//2));y=max(0,min(1260-w,my-round(.35*w)))
+        x=max(0,min(b.shape[1]-w,mx-w//2));y=max(0,min(b.shape[0]-w,my-round(.35*w)))
         roi=b[y:y+w,x:x+w,:3]
         src=cv.resize(roi,(152,152))[4:-4,4:-4]
         yaw=p[40];risk=max(smooth((abs(yaw)-.115)/.18),smooth((-.084-p[11])/.044))
@@ -156,6 +168,9 @@ class Mouth:
         if rest>0:
             out=out*(1-rest)+self.closed*rest
             risk=max(risk,rest)
+        if self.detail is not None:
+            inp=np.ascontiguousarray(out.transpose(2,0,1)[None]/255,dtype='f')
+            out=self.detail.run(None,{'mouth':inp})[0][0].transpose(1,2,0)*255
         tilt=np.clip((p[21]-p[1])/max(.18,p[20]-p[0]),-.37,.37)
         center=np.clip(p[10]*.7,-.04,.04)
         left,right=np.clip([(center-p[0])/.192,(p[20]-center)/.192],.42,1.1)
@@ -163,6 +178,8 @@ class Mouth:
         dx=xx-risk*center
         u=71.5+152*dx/(1+risk*(np.where(dx<0,left,right)-1))
         v=np.maximum(32.8,48.7+152*(yy-risk*tilt*xx))
+        if self.detail is not None:
+            u=u*2+.5;v=v*2+.5
         pred=cv.remap(out,u.astype('f'),v.astype('f'),cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE)
         ring=np.rint((p[:40].reshape(-1,2)*w)+[mx-x,my-y]).astype('i')
         mask=np.zeros((w,w),np.uint8)
@@ -179,4 +196,3 @@ class Mouth:
         self.tint=tint if self.tint is None else self.tint*.55+tint*.45
         a=a[:,:,None]
         roi[:]=np.clip((pred+self.tint)*a+roi*(1-a),0,255)
-
