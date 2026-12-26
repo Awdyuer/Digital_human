@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>带货精灵 · 创作台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2040%2040%22%20fill%3D%22none%22%20aria-hidden%3D%22true%22%3E%3Crect%20width%3D%2240%22%20height%3D%2240%22%20rx%3D%2212%22%20fill%3D%22%23006857%22/%3E%0A%20%20%20%20%3Cpath%20d%3D%22M9%2013h21l1%2014a4%204%200%200%201-4%204H13a4%204%200%200%201-4-4l1-14M15%2013v-2a5%205%200%200%201%2010%200v2%22%20stroke%3D%22%23e0ffe9%22%20stroke-width%3D%222%22%20stroke-linejoin%3D%22round%22/%3E%0A%20%20%20%20%3Cpath%20d%3D%22m17%2017%209%205-9%205z%22%20fill%3D%22%23b4f4cd%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/studio.css">
+<script defer src="/studio.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#006857"/>
+    <path d="M9 13h21l1 14a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4l1-14M15 13v-2a5 5 0 0 1 10 0v2" stroke="#e0ffe9" stroke-width="2" stroke-linejoin="round"/>
+    <path d="m17 17 9 5-9 5z" fill="#b4f4cd"/></svg>
+    <b>带货精灵</b><span class="version" title="场景动作组合版">1.7.1</span>
+  </div>
+  <div class="row actions">
+    <span id="status" class="status">连接中</span>
+    <button id="manage" class="quiet"><i data-icon="layers"></i>模板</button>
+    <button id="queue" class="soft"><i data-icon="film"></i>任务 <span id="count">0</span></button>
+  </div>
+</header>
+<main>
+  <aside class="library panel">
+    <div class="row"><h2>商品素材</h2><small id="number">0 件</small></div>
+    <input type="file" multiple hidden id="files" accept="image/png,image/jpeg,image/webp">
+    <button id="drop"><i data-icon="upload"></i><strong>导入商品图</strong><small>支持多选、拖放和粘贴截图</small></button>
+    <div id="list" aria-label="当前商品"></div>
+    <div class="row filetools"><button class="link" id="cropBtn"><i data-icon="crop"></i>手动框选</button><button class="link neutral" id="remove">移除商品</button></div>
+    <div class="group">
+      <div class="row"><h3>试用素材</h3><small>点击添加</small></div>
+      <div id="examples"></div>
+    </div>
+    <div class="group libraryHelp">
+      <div class="row"><h3>主体提取</h3><label class="switch"><input type="checkbox" id="auto" checked><span>自动抠图</span></label></div>
+      <div id="selectionTools" hidden><label for="subject">识别结果</label><select id="subject"></select></div>
+      <p id="analysis">导入购物截图后，可切换到「抠图」检查商品边缘。</p>
+      <button id="inspect" class="soft wide"><i data-icon="mask"></i>查看抠图</button>
+      <button id="undoCrop" class="link wide" hidden>恢复整张原图</button>
+    </div>
+    <div id="queuePeek" class="group" hidden><button id="taskPeek" class="row"><span id="progressName"></span><i data-icon="right"></i></button><progress id="progress" max="100" value="0"></progress></div>
+  </aside>
+  <section id="stage" aria-label="直播间预览">
+    <div class="stagebar row">
+      <nav class="seg" aria-label="查看素材" id="views">
+        <button id="back" data-view="original">原图</button>
+        <button id="cut" data-view="isolate">抠图</button>
+        <button id="preview" data-view="preview" class="selected">构图</button>
+      </nav>
+      <button class="round" id="refresh" aria-label="更新构图" title="更新构图"><i data-icon="refresh"></i></button>
+    </div>
+    <div id="portrait">
+      <img id="pic" hidden alt="当前素材">
+      <video id="video" hidden playsinline controls preload="metadata"></video>
+      <div id="empty"><i data-icon="image"></i>选择或导入商品</div>
+      <span id="loading" hidden role="status">正在生成构图</span>
+    </div>
+    <div class="under">
+      <div class="row"><strong id="caption">预览</strong><small id="spec"></small></div>
+      <div id="story" hidden><div id="timeline" aria-label="分镜切换"></div><small id="shotHint"></small></div>
+      <button id="saveCut" hidden class="quiet wide"><i data-icon="download"></i>保存透明 PNG</button>
+    </div>
+  </section>
+  <section class="editor panel">
+    <div class="row title"><h2>视频设置</h2><button class="link" id="saveTemplate"><i data-icon="bookmark"></i>存为模板</button></div>
+    <nav id="tabs" class="seg" aria-label="创作设置">
+      <button class="selected" data-tab="script">文案</button><button data-tab="camera">镜头</button><button data-tab="voice">配音</button>
+    </nav>
+    <div id="fields">
+      <section id="script" class="pane">
+        <label for="name">商品名称</label><input id="name" maxlength="60" placeholder="例如 红色运动鞋">
+        <div class="quickDraft">
+          <select id="style" aria-label="写稿风格"></select>
+          <button class="soft" id="draft"><i data-icon="spark"></i>自动生成口播稿</button>
+        </div>
+        <label class="autoDraft"><input id="autoDraft" type="checkbox">导入商品或填好品名后自动写稿</label>
+        <small id="draftHint" role="status">本机离线生成，仅填空稿，已有文案会保留。</small>
+        <div class="row"><label for="text">口播稿</label><small id="words"></small></div>
+        <textarea id="text" rows="6" maxlength="600" placeholder="输入口播稿，中英文可分行。配音时长 1–30 秒。"></textarea>
+        <div class="row voicebar"><button class="link" id="listen"><i data-icon="listen"></i>试听配音</button><small id="duration">1 – 30 秒</small></div>
+        <div class="group draftbox">
+          <h3><i data-icon="spark"></i>补充写稿信息</h3>
+          <label for="points">已确认的卖点</label><input id="points" placeholder="例如 同色系鞋带、红色鞋面" maxlength="240">
+          <label>目标人群<input id="group" maxlength="80" placeholder="选填"></label>
+          <button id="online" class="quiet wide" hidden>DeepSeek 写稿</button>
+        </div>
+      </section>
+      <section id="camera" class="pane" hidden>
+        <div class="pair"><label>小羽动作<select id="mix" aria-describedby="motionHint"></select></label><label>场景<select id="studio"><option value="studio">直播间</option><option value="source">原背景</option></select></label></div>
+        <p id="motionHint" aria-live="polite"></p>
+        <label for="motion">运镜方式</label><select id="motion"></select>
+        <div class="group"><h3>商品展示</h3>
+          <label for="category">商品类别</label><select id="category"></select>
+          <div class="row"><label for="size">商品大小</label><output id="sizeOut">100%</output></div>
+          <input type="range" id="size" min="50" max="160" value="100" step="1">
+          <small id="matched">每件商品可单独调整尺寸</small>
+        </div>
+        <div class="group toggles">
+          <label><input id="follow" type="checkbox" checked>文案联动</label>
+          <label><input id="blink" type="checkbox" checked>自然眨眼</label>
+          <label><input id="expression" type="checkbox" checked>语音微表情</label>
+          <label><input id="gaze" type="checkbox" checked>看向商品</label>
+          <label><input id="sub" type="checkbox" checked>动态字幕</label>
+          <label><input id="adaptive" type="checkbox" checked>口型补间</label>
+        </div>
+        <p>1080p 使用高清口型，自动调节闭唇、露齿和下巴动作。关闭补间可逐帧计算口型。眨眼和眼神适用于 A01–A04。</p>
+      </section>
+      <section id="voice" class="pane" hidden>
+        <div class="pair"><label>中文声音<select id="zh"><option value="17">清亮讲解</option><option value="11">高音俏皮</option></select></label>
+        <label>英文声音<select id="en"><option value="0">Maple</option><option value="1">Sol</option></select></label></div>
+        <label for="delivery">语气</label><select id="delivery"></select>
+        <label for="emphasis">重读词</label><input id="emphasis" maxlength="100" placeholder="多个词用逗号隔开">
+        <p id="voiceTip">默认强调商品名。中英文分行后会分别使用对应声音。</p>
+        <div class="row"><label for="speed">语速</label><output id="speedOut">1.2×</output></div>
+        <input type="range" min=".8" max="1.6" step=".05" value="1.2" id="speed">
+        <label for="tone">音质</label><select id="tone"><option value="0">原声</option><option value="1" selected>柔和</option><option value="2">清晰</option></select>
+        <button id="listen2" class="soft wide"><i data-icon="listen"></i>试听配音</button>
+      </section>
+    </div>
+    <div id="audioWrap" hidden class="row"><audio id="player" controls></audio><button id="stopVoice" class="round" aria-label="关闭试听"><i data-icon="close"></i></button></div>
+    <footer><div class="row"><label for="preset">导出规格</label><select id="preset"><option value="fast">720p · 25 帧</option><option value="standard">1080p · 25 帧</option><option value="high" selected>1080p · 50 帧</option></select></div>
+      <button id="go" class="primary wide"><i data-icon="play"></i><span>生成视频</span></button>
+    </footer>
+  </section>
+</main>
+<dialog id="review">
+  <div class="row"><h2>是否采用这份草稿？</h2><button class="round close" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <p id="copy"></p><div class="row right"><button class="quiet close">否，保留原稿</button><button class="primary" id="adopt">是，采用全文</button></div>
+</dialog>
+<dialog id="crop">
+  <div class="row"><h2>框选商品</h2><button class="round close" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <p>在原图上拖动，框住要保留的完整商品。</p>
+  <div id="cropFrame"><img alt="框选原图" id="cropImage" draggable="false"><div id="region" hidden></div></div>
+  <div class="row right"><button class="quiet close">取消</button><button class="primary" id="applyCrop">确认框选</button></div>
+</dialog>
+<dialog id="templates">
+  <div class="row"><h2>我的模板</h2><button class="round close" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <p>保存口播稿、动作、配音和导出设置。商品图片与框选位置只用于本次创作。</p>
+  <div class="row"><input id="templateName" maxlength="48" placeholder="模板名称" aria-label="模板名称"><button id="templateSubmit" class="primary">保存当前</button></div>
+  <div id="templateList"></div>
+</dialog>
+<dialog id="tasks">
+  <div class="row"><h2>任务与成片</h2><button class="round close" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <div class="row toolbar"><span id="total"></span><button class="quiet" id="cleanup"><i data-icon="trash"></i>清理历史</button></div>
+  <div id="jobs"></div><button id="loadMore" class="link wide" hidden>查看更多</button>
+</dialog>
+<dialog id="clean">
+  <h2>清理历史记录</h2><p>同时移除任务中的原图副本和成片。已保留和未结束的任务会跳过。</p>
+  <div class="pair"><label>范围<select id="scope"><option value="unsuccessful">失败和已取消</option><option value="all">全部已结束任务</option></select></label>
+    <label>时间<select id="days"><option value="7">7 天前</option><option value="30">30 天前</option><option value="0">不限时间</option></select></label></div>
+  <p id="estimate"></p><div class="row right"><button class="quiet close">取消</button><button class="danger" id="confirmClean" disabled>确认清理</button></div>
+</dialog>
+<dialog id="question"><h2 id="questionText"></h2><p id="questionNote"></p><div class="row right"><button class="quiet close">返回</button><button class="primary" id="ok">确认</button></div></dialog>
+<div id="notice" role="status" hidden></div>
+</body>
+</html>

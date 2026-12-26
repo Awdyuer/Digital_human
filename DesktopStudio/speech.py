@@ -13,7 +13,7 @@ def voice():
     os.chdir(root)
     k=s.OfflineTtsKokoroModelConfig(model=d+'model.int8.onnx',voices=d+'voices.bin',tokens=d+'tokens.txt',
         lexicon=d+'lexicon-zh.txt,'+d+'lexicon-us-en.txt')
-    conf=s.OfflineTtsConfig(model=s.OfflineTtsModelConfig(kokoro=k,num_threads=4),
+    conf=s.OfflineTtsConfig(model=s.OfflineTtsModelConfig(kokoro=k,num_threads=int(os.getenv('STUDIO_THREADS','4'))),
         rule_fsts=','.join(d+name+'-zh.fst' for name in ('date','number','phone')),max_num_sentences=1)
     return s.OfflineTts(conf)
 
@@ -22,7 +22,7 @@ def synth(cfg,output):
     if not text or len(text)>600: raise ValueError('请输入 1 至 600 字的文案')
     tts=voice()
     hz=tts.sample_rate
-    parts=[]
+    parts=[]; segments=[]
     for line in re.split(r'(?<=[。！？!?])|\n+|(?<=\.)\s+',text):
         if not re.search(r'[\w\u4e00-\u9fff]',line):continue
         sid=cfg['zh'] if re.search('[一-鿿]',line) or not re.search('[a-zA-Z]',line) else cfg['en']
@@ -32,12 +32,15 @@ def synth(cfg,output):
         if r:
             a[:r]*=np.linspace(0,1,r);a[-r:]*=np.linspace(1,0,r)
         if parts: parts.append(np.zeros(hz//20,'f'))
+        start=sum(map(len,parts))
+        segments.append([round(start/hz,5),round((start+len(a))/hz,5),line.strip()])
         parts.append(a)
         if sum(map(len,parts))>hz*30:raise ValueError('配音超过 30 秒，请精简文案或提高语速')
     if not parts: raise ValueError('请填写能朗读的文字')
     x=np.concatenate(parts)
     with wave.open(str(output),'wb') as f:
         f.setparams((1,2,hz,0,'NONE',''));f.writeframes((x/max(.15,abs(x).max())*29000).astype('<i2').tobytes())
+    return segments
 if __name__=='__main__':
     request=Path(sys.argv[1]).resolve()
     if request.name=='queue.json':

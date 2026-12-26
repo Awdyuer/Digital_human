@@ -1,0 +1,7 @@
+assets
+examples
+data
+.env
+*.log
+__pycache__
+*.exe

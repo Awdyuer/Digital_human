@@ -1,0 +1,21 @@
+services:
+  studio:
+    build: .
+    image: daihuo-studio:1.7.1
+    pull_policy: never
+    ports:
+      - "${STUDIO_BIND:-127.0.0.1}:${STUDIO_PORT:-8774}:8000"
+    cpus: 2
+    mem_limit: 4g
+    restart: unless-stopped
+    environment:
+      STUDIO_PASSWORD: ${STUDIO_PASSWORD:-}
+      STUDIO_THREADS: 2
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
+    volumes:
+      - ./assets:/studio/assets:ro
+      - ./examples:/studio/examples:ro
+      - jobs:/data
+volumes:
+  jobs:

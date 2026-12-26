@@ -9,7 +9,7 @@ def audio(cfg,folder,check):
         req=folder.resolve()/'voice.json'
         req.write_text(json.dumps({k:cfg[k] for k in ('text','speed','zh','en')}),'utf8')
         with (folder/'log.txt').open('wb') as log:
-            proc=subprocess.Popen([sys.executable,str(ROOT/'speech.py'),str(req)],creationflags=0x08000000,stdout=log,stderr=log)
+            proc=subprocess.Popen([sys.executable,str(ROOT/'speech.py'),str(req)],creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),stdout=log,stderr=log)
             try:
                 if cfg.get('gpu',True) and cfg.get('_warmup'):
                     try:networks(True,cfg.get('detail',True))
@@ -23,7 +23,7 @@ def audio(cfg,folder,check):
             raise ValueError(err.read_text('utf8') if err.exists() else '语音生成失败，请检查音色资源和文字')
         source=req.with_suffix('.wav')
     def ff(args):
-        return subprocess.run([str(FF),'-v','error','-y',*args],capture_output=True,creationflags=0x08000000)
+        return subprocess.run([str(FF),'-v','error','-y',*args],capture_output=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     wav=folder/'sound.wav'
     filt=['anull','highpass=f=65,lowpass=f=8900,equalizer=f=6500:t=q:w=1.5:g=-3','highpass=f=75,equalizer=f=2900:t=q:w=1.4:g=2'][cfg['tone']]
     cmd=ff(['-i',source,'-vn','-t','31','-ac','1','-ar','48000','-af',filt+',alimiter=limit=0.94:level=0:latency=1',wav])
@@ -50,7 +50,8 @@ def paste(b,item,cx,foot,span,cap,shadow,hands=None,limit=1280,support=0,opacity
     alpha=it[:,:,3].astype('f')/255
     alpha*=opacity
     if support:contact_shadow(b,x,foot,w,support,opacity)
-    if shadow:shade(b,alpha,x,foot)
+    if callable(shadow):shadow(b,alpha,x,foot)
+    elif shadow:shade(b,alpha,x,foot)
     tile=b[y:foot,x:x+w]
     if hands:
         occ=front(tile,hands,x,y,q,limit)
@@ -66,7 +67,7 @@ def width(name):
 
 @lru_cache(64)
 def label(text,sz,q=1):
-    font=ImageFont.truetype(str(Path(os.environ['WINDIR'])/'Fonts/msyhbd.ttc'),sz)
+    font=ImageFont.truetype(os.getenv('STUDIO_FONT') or str(Path(os.environ['WINDIR'])/'Fonts/msyhbd.ttc'),sz)
     span=round(font.getlength(text))
     if span>630*q:return label(text,max(9,int(sz*620*q/span)),q) if sz>9 else label(text[:50],10,q)
     img=Image.new('RGBA',(span+42,sz+32))
@@ -85,7 +86,23 @@ def captions(text):
 
 class Scene:
     def __init__(self,cfg,item,duration,pcm=None):
-        if item is not None and re.search('鞋|sneaker|shoe|牙刷|toothbrush',cfg['name'],re.I):
+        self.smart=cfg.get('smart',False) and item is not None
+        if self.smart:
+            import direction
+            from shadow import Shadow
+            self.director=direction
+            self.drive=direction.speech_expression(pcm) if cfg.get("expression",True) else None
+            self.pauses=direction.activity(pcm)[1] if pcm is not None else np.empty(0)
+            self.kind=direction.category(cfg)
+            self.floor=self.kind=='floor' and SINGLE.get(cfg['mix'],0)<11
+            self.span,self.cap=direction.bounds(self.kind,cfg['size'])
+            item=direction.orient(item,self.kind)
+            self.flat=(self.kind in ('power','shoe','brush') or item.shape[1]>1.85*item.shape[0]) and not self.floor
+            self.shadow=Shadow(self.floor,self.flat)
+            self.foot=direction.floor_anchor(item,self.span,self.cap) if self.floor else (987 if self.kind in ('power','shoe','brush') else 949)
+            from product import Display
+            self.display=Display(item,self.kind,self.span,self.cap,self.floor,self.flat,cfg.get('motion','auto'))
+        elif item is not None and re.search('鞋|sneaker|shoe|牙刷|toothbrush',cfg['name'],re.I):
             h,w=item.shape[:2]
             _,(u,v),ang=cv.minAreaRect(cv.findNonZero((item[:,:,3]>120).astype('uint8')))
             if u<v:ang+=90
@@ -96,60 +113,132 @@ class Scene:
                 mat[:,2]+=[(box-w)/2,(box-h)/2]
                 item=trim(cv.warpAffine(item,mat,(box,box)))
         self.gpu=None;self.cfg=cfg;self.item=item;self.studio=cfg['studio'];self.previous=None
-        self.shots=plan(cfg['mix'],duration,item is not None)
+        self.lip_source=None
+        self.shots=(self.director.shots(cfg,duration,self.kind,pcm) if self.smart
+                    else plan(cfg['mix'],duration,item is not None))
+        if self.smart:
+            story=self.director.story
+            voiced=self.director.activity(pcm)[0] if pcm is not None else None
+            parts=story.clauses(cfg['text'],duration,voiced,cfg.get('_segments'))
+            self.timeline=story.describe(self.shots,parts,cfg,self.kind)
+            cfg['_timeline']=self.timeline
         self.words=captions(cfg['text']) if cfg['sub'] else []
-        if self.words:
+        if self.words and self.smart and cfg.get('_segments'):
+            self.words=[]
+            times=[]
+            for start,end,phrase,_ in parts:
+                lines=captions(phrase)
+                if not lines:continue
+                lengths=np.cumsum([len(s)*(.36 if s.isascii() else 1)+.7 for s in lines])
+                self.words.extend(lines)
+                times.extend(start+(end-start)*lengths/lengths[-1])
+            self.ends=np.asarray(times)
+        elif self.words:
             lengths=np.cumsum([len(s)*(.36 if s.isascii() else 1)+.7 for s in self.words])
             self.ends=lengths/lengths[-1]*duration
             if pcm is not None:
                 power=np.abs(np.pad(pcm,(0,(-len(pcm))%640))).reshape(-1,640).mean(1)
                 active=np.cumsum(np.where(power>power.max()*.045,1.,.25))
                 self.ends=np.interp(lengths/lengths[-1]*active[-1],active,np.arange(len(active))*.04)
+    def on_palm(self,b,t,scale,dx,dy):
+        if not (self.smart and self.take.a in (7,8) and self.kind in ('small','tiny','phone','brush')):
+            return False
+        if not hasattr(self,'prop'):
+            from support import PalmProp
+            self.prop=PalmProp(self.item,self.kind,self.span,self.cap,b.shape[1]/720)
+        self.prop.draw(b,self.take,t,scale,dx,dy)
+        return True
+
     def draw(self,t,mouth=None):
         cfg=self.cfg
         q=1.5 if cfg.get('height',1920)==1920 else 1
         W,H=int(720*q),int(1280*q)
-        floor=bool(self.item is not None and re.search('折叠椅|露营椅|folding chair',cfg['name'],re.I))
+        floor=self.floor if self.smart else bool(self.item is not None and re.search('折叠椅|露营椅|folding chair',cfg['name'],re.I))
         start,end,a=next((s for s in self.shots if t<s[1]),self.shots[-1])
         phase=(t-start)/(end-start)
-        if a==6:
+        if a==6 and self.smart:
+            b=self.director.soft_room(q,floor,self.flat).copy()
+            index=sum(s<start and action==6 for s,_,action in self.shots)
+            phrase=self.timeline[2*index+1]['phrase']
+            b=self.display.detail(b,index,phase,phrase)
+        elif a==6:
             b=room(q).copy();z=float(smooth(phase))
             paste(b,self.item,360,945,480+185*z,640+200*z,True)
         else:
             if self.previous!=start:
                 self.take=Take(a,self.studio,end-start);self.previous=start
                 if mouth:mouth.tint=None
-            if not self.gpu:im,g,p=self.take.sample(t-start)
+                themed = self.smart and cfg['mix'] in self.director.story.THEMES
+                if self.smart and (self.studio or a in self.director.NEW or themed):
+                    self.director.setup(self.take,end-start,floor,start,self.pauses,cfg.get('blink',True),themed=themed)
+                    self.take.steady=cfg.get("motion")=="steady"
+                    shot=self.timeline[self.shots.index((start,end,a))]
+                    self.director.plan_attention(self.take,shot,floor,cfg.get("expression",True) and cfg.get("gaze",True))
+            if self.smart and mouth and (self.lip_source!=start or mouth.blender is None):
+                from lips import LipBlend
+                self.take.fps=cfg.get('fps',25)
+                self.take.adaptive=cfg.get("adaptive",True)
+                mouth.blender=LipBlend(self.take)
+                self.lip_source=start
+            precise=not self.gpu and getattr(mouth,'subpixel',False)
+            if not self.gpu:
+                if self.smart and self.studio:
+                    import viewport
+                    scale,dx,dy=self.director.camera(self.take,t-start,phase,floor)
+                    self.take.viewport=viewport.window((scale,dx,dy),floor)
+                im,g,p=self.take.sample(t-start,continuous=precise)
+                if self.smart and getattr(self.take,'blinks',None):
+                    self.director.apply_blink(im,self.take,t-start)
+                if self.smart and self.drive is not None:
+                    self.director.expression(im,self.take,t-start,self.drive,t)
+                if self.smart:self.director.glance(im,self.take,t-start)
             elif not self.studio:
                 raw,g,p=self.gpu.project(self.take,t-start,q,0,0,W,int(1260*q))
                 im=cv.cvtColor(raw,cv.COLOR_BGRA2BGR)
             # Draw the mouth in the final pixel grid, after camera projection.
             if mouth and not self.studio:
                 if not self.gpu:im=cv.resize(im,(W,int(1260*q)),interpolation=cv.INTER_CUBIC)
-                mouth.draw(im,np.rint(g*q).astype(int),p,t)
+                mouth.draw(im,g*q if precise else np.rint(g*q).astype(int),p,t)
             _,_,w,mx,my=self.take.anchor
             if self.studio:
-                scale=np.clip(168/w,1.02,1.92)*(1+.028*smooth(phase))
-                dx=360-mx*scale;dy=max(795-992*scale,min(10,383-my*scale))
-                if w>180:dy=max(dy,82-(my-1.55*w)*scale)
-                if a==14:scale=1.0;dx=360-mx;dy=-65
-                dy=max(dy,45-(my-1.68*w)*scale)
-                if floor:
-                    scale=min(.75,127/w);dx=505-mx*scale;dy=934-1260*scale if a<11 else 350-my*scale
+                if self.smart and self.gpu:scale,dx,dy=self.director.camera(self.take,t-start,phase,floor)
+                if not self.smart:
+                    scale=np.clip(168/w,1.02,1.92)*(1+.028*smooth(phase))
+                    dx=360-mx*scale;dy=max(795-992*scale,min(10,383-my*scale))
+                    if w>180:dy=max(dy,82-(my-1.55*w)*scale)
+                    if a==14:scale=1.0;dx=360-mx;dy=-65
+                    dy=max(dy,45-(my-1.68*w)*scale)
+                    if floor:
+                        scale=min(.75,127/w);dx=505-mx*scale;dy=934-1260*scale if a<11 else 350-my*scale
                 horizon=round((935 if floor else 795)*q)
+                if self.smart and not self.gpu:
+                    self.director.grounding.protect(im,self.take,g,fingers(self.take,t-start,1,0,0))
+                    if floor:
+                        horizon=round((self.director.grounding.STAND+24)*q)
+                        self.director.grounding.recover(im,self.take)
                 if self.gpu:layer,g,p=self.gpu.project(self.take,t-start,scale*q,dx*q,dy*q,W,horizon,room(q,floor))
+                elif self.smart:layer,area=viewport.project(im,scale*q,dx*q,dy*q,W,horizon)
                 else:layer=cv.warpAffine(im,np.float32([[scale,0,dx],[0,scale,dy]])*q,(W,horizon),flags=cv.INTER_CUBIC)
                 if mouth:
-                    geo=np.rint((g*scale+np.array([dx,dy,0,dx,dy]))*q).astype(int)
-                    mouth.draw(layer,geo,p,t)
+                    geo=(g*scale+np.array([dx,dy,0,dx,dy]))*q
+                    mouth.draw(layer,geo if precise else np.rint(geo).astype(int),p,t)
                 b=room(q,floor).copy()
                 if self.gpu:cv.cvtColor(layer,cv.COLOR_BGRA2BGR,dst=b[:horizon])
+                elif self.smart:
+                    if floor:self.director.grounding.cast(b,layer,q)
+                    viewport.composite(b,layer,area,floor)
                 else:
                     alpha=layer[:,:,3].astype('f')/255
                     cv.blendLinear(cv.cvtColor(layer,cv.COLOR_BGRA2BGR),b[:horizon],alpha,1-alpha,dst=b[:horizon])
                 if self.item is not None:
                     s=cfg['size']/100
-                    if floor:paste(b,self.item,196,963,min(370,326*s),min(540,470*s),True)
+                    if self.smart and floor:self.display.draw(b,524 if a==8 else 196,self.foot,self.shadow)
+                    elif self.smart:
+                        hands=fingers(self.take,t-start,scale,dx,dy)
+                        if not self.on_palm(b,t-start,scale,dx,dy):
+                            center={7:218,8:502}.get(a,360)
+                            self.display.draw(b,center,self.foot,self.shadow,hands)
+                    elif floor:paste(b,self.item,196,963,min(370,326*s),min(540,470*s),True)
                     else:paste(b,self.item,360,920,min(545,width(cfg['name'])*s),min(404,375*s),True,fingers(self.take,t-start,scale,dx,dy),795)
             else:
                 if not mouth and not self.gpu:im=cv.resize(im,(W,int(1260*q)),interpolation=cv.INTER_CUBIC)
@@ -157,9 +246,17 @@ class Scene:
                 if self.item is not None:
                     s=cfg['size']/100
                     hands=fingers(self.take,t-start,1,0,0)
-                    span=min(350,width(cfg['name'])*.75*s)
-                    cap=min(360,215*s)
-                    if a in (1,3):
+                    span=min(350,self.span*.75 if self.smart else width(cfg['name'])*.75*s)
+                    cap=min(360,self.cap*.75 if self.smart else 215*s)
+                    if self.on_palm(b,t-start,1,0,0):
+                        pass
+                    elif self.smart and a in self.director.NEW:
+                        center={7:159,8:561,9:574,10:570}[a]
+                        if floor:
+                            paste(b,self.item,center,1195,min(span,250),self.cap*.75,self.shadow,hands)
+                        else:
+                            paste(b,self.item,center,905 if a in (9,10) else 764,min(span,250),cap,False,hands)
+                    elif a in (1,3):
                         # Open hands only. Small props use one palm to avoid hanging in the gap.
                         pos=(t-start+self.take.start)*24
                         opacity=smooth((pos-(26 if a==1 else 12))/7)*smooth(((238 if a==1 else 213)-pos)/8)
@@ -172,7 +269,7 @@ class Scene:
                             elif palm[9,0]<360:cx,foot=palm[[5,9,13,17]].mean(0)
                         if opacity>0:paste(b,self.item,cx,foot+1,span,cap,False,hands,support=a,opacity=opacity)
                     elif a==14:
-                        paste(b,self.item,441,1196,span,cap,True,hands)
+                        paste(b,self.item,441,1196,span,cap,self.shadow if self.smart else True,hands)
                     else:
                         if a in (15,16,17,18):cx,foot=360,820
                         else:cx,foot=(150 if a==7 else 567),575 if a<11 else 740
@@ -182,13 +279,14 @@ class Scene:
             paste(b,badge,28+badge.shape[1]/(2*q),98,badge.shape[1]/q,badge.shape[0]/q,False)
         if self.words:
             line=self.words[min(len(self.words)-1,self.ends.searchsorted(t))]
-            title=label(line,round(33*q),q);paste(b,title,360,1095,title.shape[1]/q,title.shape[0]/q,False)
+            title=label(line,round(33*q),q)
+            paste(b,title,360,1185 if self.smart and floor else 1095,title.shape[1]/q,title.shape[0]/q,False)
         return b
 
 @lru_cache(2)
 def nvenc(res):
     probe=[str(FF),'-v','error','-f','lavfi','-i','color=s='+res+':r=50','-frames:v','2','-c:v','h264_nvenc','-f','null','-']
-    return subprocess.run(probe,creationflags=0x08000000,capture_output=True).returncode==0
+    return subprocess.run(probe,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),capture_output=True).returncode==0
 
 def _export(cfg,item,progress,check,preview=False):
     out=Path(cfg['out']);out.mkdir(exist_ok=True,parents=True)
@@ -204,7 +302,11 @@ def _export(cfg,item,progress,check,preview=False):
         gpu=cfg.get('gpu',True)
         res='1080x1920' if cfg.get('height',1920)==1920 else '720x1280'
         hw=gpu and nvenc(res)
-        mouth=Mouth(pcm,gpu,cfg.get('detail',True))
+        if scene.smart and not gpu and (ROOT/'natural.py').is_file():
+            from natural import NaturalMouth
+            mouth=NaturalMouth(pcm,cfg)
+        else:
+            mouth=Mouth(pcm,gpu,cfg.get('detail',True),per_take=scene.smart)
         dml='DmlExecutionProvider' in mouth.net.get_providers()
         path=('DirectML' if dml else 'CPU')+' / '+('NVENC' if hw else 'x264')
         if gpu:scene.gpu=projector()
@@ -212,9 +314,9 @@ def _export(cfg,item,progress,check,preview=False):
         cfg['backend']=path
         codec=['h264_nvenc','-preset','p5','-rc','vbr','-cq','17','-b:v','0'] if hw else ['libx264','-preset','veryfast','-crf','17']
         movie=folder/'output.mp4'
-        command=[str(FF),'-v','error','-f','rawvideo','-pix_fmt','yuv420p' if res=='1080x1920' else 'bgr24','-s',res,'-r',str(fps),'-i','pipe:0','-i',str(wav),'-c:v',*codec,'-pix_fmt','yuv420p','-threads','4','-c:a','aac','-b:a','160k','-movflags','+faststart',str(movie)]
+        command=[str(FF),'-v','error','-f','rawvideo','-pix_fmt','yuv420p' if res=='1080x1920' else 'bgr24','-s',res,'-r',str(fps),'-i','pipe:0','-i',str(wav),'-c:v',*codec,'-pix_fmt','yuv420p','-threads',os.getenv('STUDIO_THREADS','4'),'-c:a','aac','-b:a','160k','-movflags','+faststart',str(movie)]
         with (folder/'encode.log').open('wb') as log:
-            proc=subprocess.Popen(command,stdin=subprocess.PIPE,stderr=log,creationflags=0x08000000)
+            proc=subprocess.Popen(command,stdin=subprocess.PIPE,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             try:
                 for i in range(count):
                     check();b=scene.draw(i/fps,mouth)
@@ -222,7 +324,9 @@ def _export(cfg,item,progress,check,preview=False):
                         buf=cv.cvtColor(b,cv.COLOR_BGR2YUV_I420)
                         proc.stdin.write(buf.data)
                     else:proc.stdin.write(b.data)
-                    if i%4==0:progress(6+int(92*i/count),f'{path}   {i+1} / {count}',cv.resize(b,(360,640)))
+                    if i%4==0:
+                        preview_frame=None if scene.smart else cv.resize(b,(360,640))
+                        progress(6+int(92*i/count),f'{path}   {i+1} / {count}',preview_frame)
                 proc.stdin.close()
                 if proc.wait():raise ValueError('视频编码失败，请检查剩余磁盘空间')
             finally:

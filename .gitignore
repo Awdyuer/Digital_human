@@ -24,3 +24,7 @@
 *.pem
 .env*
 __pycache__/
+!/DesktopStudio/
+/DesktopStudio/*
+!/DesktopStudio/server/
+!/DesktopStudio/test_server*.py
