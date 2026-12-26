@@ -113,6 +113,8 @@ label input,label select{margin-top:6px}
 .voicebar{margin-top:5px}
 .pair,.toggles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px}
 .pair label{margin-bottom:0}
+#cameraModels:has(#lipControls[hidden]){grid-template-columns:1fr}
+#lipHint{font-size:12px;color:var(--mute);line-height:1.55;margin:7px 0 0}
 #size,#speed{width:100%;accent-color:var(--brand);margin:6px 0}
 output{color:var(--brand);font-size:13px;font-weight:600}
 input[type=checkbox]{width:16px;height:16px;accent-color:var(--brand);margin:0;cursor:pointer;flex-shrink:0}

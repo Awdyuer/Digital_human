@@ -7,6 +7,37 @@ import numpy as np
 from engine import smooth
 
 
+def acoustic_curve(features):
+    """Condition the 50 Hz feature clock with a symmetric, unit-gain FIR.
+
+    The decoder groups adjacent 20 ms vectors into pairs. Overlapping
+    windows switch pair parity once per frame. Suppress that oscillation
+    before inference. Keep the actual waveform, cue times and poses intact.
+    """
+    x=np.asarray(features,dtype='f')
+    if len(x)<2:return x.copy()
+    y=np.pad(x,((2,2),(0,0)),mode='edge')
+    return .39*x+.245*(y[1:-3]+y[3:-1])+.06*(y[:-4]+y[4:])
+
+
+def protection(power,cues,rest):
+    """Look either side of a 50 Hz endpoint, including untranscribed audio."""
+    power=np.asarray(power,'f')
+    level=np.sqrt(np.maximum(0,power)/max(.01,float(np.percentile(power,90))))
+    level=cv.GaussianBlur(level[:,None],(1,5),0,sigmaY=1.05,
+                          borderType=cv.BORDER_REPLICATE).ravel()
+    padded=np.pad(level,(2,2),mode='edge')
+    jump=np.abs(padded[4:]-padded[:-4])
+    critical=(cues[:,0]>.13)|(rest>.015)|(jump>.46)
+    # A vowel immediately following a sibilant or rounded vowel can open
+    # quickly even at constant RMS. Guard the crossover, not the whole word.
+    form=cues[:,2]-.65*cues[:,1]-.72*cues[:,5]
+    padded=np.pad(form,(2,2),mode='edge')
+    critical|=abs(padded[4:]-padded[:-4])>.73
+    # 40 ms on each side, on the sound clock (including half-frame events).
+    return cv.dilate(critical.astype('uint8')[:,None],np.ones((11,1),'uint8'))[::2,0].astype(bool)
+
+
 @lru_cache(2)
 def grid(n):
     y,x=np.indices((n,n),dtype='f')
@@ -35,7 +66,8 @@ class SpeechFrames:
     def __init__(self,take):
         self.adaptive=getattr(take,'fps',25)==50 and getattr(take,'adaptive',True)
         self.last=self.ahead=None
-        self.steps=self.tweens=0
+        self.steps=self.tweens=self.protected=0
+        self.direct_until=-1
 
     def predict(self,mouth,current,pose,t,rest):
         i=round(t*50)
@@ -50,7 +82,10 @@ class SpeechFrames:
         # both acoustic endpoints and warp the middle frame to its own time.
         # Renew the anchor immediately on onset, pose jump, rest or scene cut.
         seal=getattr(self,'cue',(0.,))[0]
-        stable=(self.adaptive and seal<.12 and abs(i-50*t)<.001 and abs(pose[40])<.246 and
+        guard=getattr(mouth,'guard',None)
+        direct=i<=self.direct_until or (guard is not None and (i>=len(guard) or guard[i]))
+        if direct:self.protected+=1
+        stable=(self.adaptive and not direct and seal<.12 and abs(i-50*t)<.001 and abs(pose[40])<.246 and
                 rest<.08 and self.last is not None and abs(self.last[1]-pose[40])<.012
                 and abs(self.last[3]-roll)<.018 and (len(pose)<47 or pose[46]>.8))
         if self.ahead is not None:
@@ -58,6 +93,7 @@ class SpeechFrames:
             self.ahead=None
             if stable and n==i:return key(pred)
         if (stable and self.last[0]==i-1 and i*2+4<len(mouth.rest) and
+            (guard is None or not guard[i+1]) and
             np.max(mouth.rest[max(0,i*2-2):i*2+4])<.08):
             future=run((i+1)/50)
             self.ahead=i+1,future
@@ -65,6 +101,8 @@ class SpeechFrames:
             if mid is not None:
                 self.tweens+=1
                 return mid
+            self.ahead=None
+            self.direct_until=i+2
         return key(run(t))
 
 

@@ -1,4 +1,4 @@
-"""Assemble Server 1.7.1 separately. --baseline uses the pre-temporal 1.5 weights."""
+"""Assemble Server 1.8 separately. Leave earlier installations untouched."""
 from pathlib import Path
 import json
 import shutil
@@ -26,7 +26,7 @@ def publish(source,target):
 
 here = Path(__file__).resolve().parent
 src = here.parent
-dest = src/'ServerV171'
+dest = src/'ServerV18'
 pack = src/'WindowsV031/app'
 cache = src/'review12/pack'
 manifest = cache/'actions12.json'
@@ -50,6 +50,16 @@ for name in ('lama256.onnx','fastsam-s.onnx','yolo11n-seg.onnx','LaMa-LICENSE.tx
     if not target.exists() or target.stat().st_mtime_ns!=model.stat().st_mtime_ns or target.stat().st_size!=model.stat().st_size:
         publish(model,target)
 publish(src/'lip_detail03.onnx',dest/'assets/lip_detail.onnx')
+train=src/'review18/training'
+def verified(name,report):
+    file=train/name
+    expected=json.loads((train/report).read_text('utf8'))['sha256']
+    if hashlib.sha256(file.read_bytes()).hexdigest()!=expected:
+        raise ValueError(f'口型权重校验失败 {name}')
+    publish(file,dest/'assets'/name)
+verified('mouth_meter.onnx','meter.json')
+verified('enamel.onnx','enamel.json')
+verified('feathertalk_256.onnx','training.json')
 for weights in ('feathertalk_192.onnx','kokoro_timing.onnx'):
     model=src/'review15'/weights
     if weights=='feathertalk_192.onnx':

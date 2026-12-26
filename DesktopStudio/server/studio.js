@@ -62,7 +62,7 @@ async function ask(title,note,ok='确认'){
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close(''))
 const items=[],own=['name','points','group','text','category','size','emphasis']
 const flags=['blink','expression','gaze','sub','follow','adaptive']
-const controls=['preset','mix','studio','speed','zh','en','tone','motion','delivery',...flags]
+const controls=['preset','lip_quality','mix','studio','speed','zh','en','tone','motion','delivery',...flags]
 let options,active,initialDemo,view='original',mediaUrl,seq=0,voiceSeq=0,playUrl,lock=false,selection
 function tab(key){
  for(const b of el('tabs').children){
@@ -103,6 +103,13 @@ function summaries(){
  el('voiceTip').textContent=orig?'保留原声节奏，重读词暂不生效。':'默认强调商品名。中英文分行后会分别使用对应声音。'
  el('gaze').disabled=!el('expression').checked
  el('adaptive').disabled=el('preset').value!=='high'
+ const fast=el('preset').value==='fast'
+ el('lipControls').hidden=fast
+ const lip=fast?'720p 使用 144 快速口型。':el('lip_quality').value==='natural'?
+   '连续九帧训练，增强口腔细节。':'192 模型保留下半脸联动，适合批量生成。'
+ const mode=el('preset').value==='high'&&el('adaptive').checked?
+   '快速开合逐帧计算，平稳段允许补间。':'发声时逐帧计算口型。'
+ el('lipHint').textContent=lip+mode+'眨眼和眼神适用于 A01–A04。'
  const mix=el('mix').value,hint=options?.mix_hints?.[mix]
  const single=options?.mix_groups?.['单个动作']?.includes(mix)
  el('motionHint').textContent=hint?hint+' 短于 6.6 秒只用一个动作。':
@@ -448,6 +455,7 @@ async function applyTemplate(row,copy){
  for(const f of controls){
    if(flags.includes(f))el(f).checked=cfg[f]
    else if(f==='studio')el(f).value=cfg[f]?'studio':'source'
+    else if(f==='lip_quality')el(f).value=cfg[f]||'natural'
    else el(f).value=cfg[f]
  }
  p.size=cfg.size;p.category=cfg.category;p.auto=cfg.auto
@@ -504,7 +512,11 @@ function buildRows(rows){
      const text=node('p','读取中…');d.append(text)
      d.ontoggle=()=>{if(d.open)safe(async()=>{
        const {report}=await api('jobs/'+j.id)
-       text.textContent=[report.isolation?.review?'存在相近主体或遮挡，建议核对成片。':'',
+       const m=report.mouth
+       const face=m?.model&&Number.isInteger(m.linkedFrames)?
+         '口型 '+m.model.split('_').pop()+' · 面部联动 '+m.linkedFrames+' 帧 · 快速发音保护 '+m.protectedFrames+' 帧 · 补间 '+m.tweens+' 帧'+
+         (m.oralFrames?' · 口腔细化 '+m.oralFrames+' 帧':''):''
+       text.textContent=[report.isolation?.review?'存在相近主体或遮挡，建议核对成片。':'',face,
         ...(report.timeline||[]).map(q=>q.start+' – '+q.end+' 秒　'+q.label+' · '+q.phrase)].filter(Boolean).join('\n')||'该任务无分镜记录'
        text.style.whiteSpace='pre-line'
      })}

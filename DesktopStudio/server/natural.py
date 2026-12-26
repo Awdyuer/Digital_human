@@ -1,4 +1,4 @@
-"""Server 1.7: articulate in head space, project at the current camera time."""
+"""Server 1.8: replace recorded speech and articulate the lower face together."""
 from functools import lru_cache
 import cv2 as cv
 import numpy as np
@@ -6,9 +6,16 @@ import numpy as np
 from engine import feature_net,net,asset,smooth
 from phonetics import rest_curve,cue_plan
 from lips import tilt
-from face_pose import canonical, ROLL, CHIN, TRUST
+from face_pose import canonical, ROLL, CHIN, TRUST, SOURCE_WIDTH
+from articulation import protection, acoustic_curve
+from linkage import articulate, readout, oral_detail
 
-@lru_cache(2)
+def model_size(cfg):
+    if not cfg.get('detail',True):return 144
+    return 192 if cfg.get('lip_quality')=='light' else 256
+
+
+@lru_cache(3)
 def visual(size):
     return net('feathertalk_'+str(size))
 
@@ -60,35 +67,59 @@ class NaturalMouth:
     def __init__(self,pcm,cfg):
         self.blender=None
         self.prev=None
-        self.size=192 if cfg.get('detail',True) else 144
+        self.size=model_size(cfg)
         self.net=visual(self.size)
         wave=(pcm-pcm.mean())/max(pcm.std(),1.e-5)
         # The first and last 400 ms need acoustic context too. Encode
         # silence in waveform space so attention sees valid HuBERT vectors.
         padded=np.pad(wave,(6400,7360))
         self.feat=feature_net().run(None,{'waveform':padded[None]})[0].reshape(-1,1024)
+        self.feat=acoustic_curve(self.feat)
         self.ref=self.crop(asset('frontal.jpg'))
         power=np.sqrt(np.mean(np.pad(pcm,(0,-len(pcm)%160)).reshape(-1,160)**2,axis=1))
         self.rest=rest_curve(power)
         self.cues,count=cue_plan(power,cfg)
+        self.guard=protection(power,self.cues,self.rest)
         self.level=cv.GaussianBlur(np.clip(power/max(.006,np.percentile(power,89)),0,1)[:,None],
                                    (1,17),3.1,borderType=cv.BORDER_REPLICATE).ravel()
         self.report=cfg['_mouth']={'model':f'feathertalk_{self.size}','phoneticCues':count,
-                       'trackedFrames':0,'fallbackFrames':0,'follow':'face-1.7',
+                       'trackedFrames':0,'fallbackFrames':0,'follow':'face-1.8',
+                       'linkedFrames':0,'neutralizedFrames':0,'protectedFrames':0,
+                       'inferences':0,'tweens':0,'limitedFrames':0,'oralFrames':0,
                        'timing':'kokoro' if count else 'audio','provider':self.net.get_providers()[0]}
     def crop(self,img):
-        border=5 if self.size==192 else 4
+        border=round(self.size/36)
         n=self.size+2*border
         return cv.resize(img,(n,n))[border:-border,border:-border]
     def infer(self,current,t):
         n=self.size
         mask=current.copy()
-        if n==192:mask[5:179,5:185]=0
+        if n==256:mask[7:239,7:247]=0
+        elif n==192:mask[5:179,5:185]=0
         else:mask[4:134,4:139]=0
         data=np.dstack((current,mask)).transpose(2,0,1)[None].astype('f')/255.
         k=min(len(self.feat)-40,max(0,round(t*50)))
         out=self.net.run(None,{'input':data,'audio':self.feat[k:k+40][None].astype('f',copy=False)})[0]
         return out[0].transpose(1,2,0)*255.
+    def linked(self,frame,roi,x,y,span,mx,my,p,t,risk,out,rest):
+        blend=self.blender
+        shape=readout(out) if out is not None else (0.,.38,-.03)
+        before=blend.motion.limited
+        state=blend.motion.advance(t,shape,blend.cue,rest,span,float(p[40]))
+        self.report['limitedFrames']+=blend.motion.limited-before
+        self.report['linkedFrames']+=1
+        if not blend.live_rest:self.report['neutralizedFrames']+=1
+        blend.state=state
+        q=articulate(frame,mx,my,span,p,state)
+        shift=state.shift*float(p[TRUST])
+        sx,sy=-float(np.sin(p[ROLL]))*shift,float(np.cos(p[ROLL]))*shift
+        if shift:
+            q=q.copy()
+            q[:40].reshape(-1,2)[:]-=[sx,sy]
+            q[41]-=sy
+        enhanced=oral_detail(out,state.gap,rest,float(p[40]))
+        if enhanced is not out:self.report['oralFrames']+=1
+        blend.blend(roi,mx-x+sx*span,my-y+sy*span,q,risk,enhanced,rest)
     def draw(self,b,geo,p,t):
         _,_,span,mx,my=geo
         w=min(round(span),*b.shape[:2])
@@ -110,10 +141,13 @@ class NaturalMouth:
                          if tracked else self.crop(blend.ref_input))
             self.jaw=self.spread=0.
         blend.cue=cue
+        linked=tracked and len(p)>SOURCE_WIDTH
+        blend.state=None
         if rest>=.998:
             blend.ahead=blend.last=None
             blend.opening=blend.seam=0.
-            blend.blend(roi,mx-x,my-y,p,risk,None,1.)
+            if linked:self.linked(b,roi,x,y,span,mx,my,p,t,risk,None,1.)
+            else:blend.blend(roi,mx-x,my-y,p,risk,None,1.)
             self.jaw=self.spread=0.
             return
         # Align the input crop. LipBlend samples the prediction directly
@@ -129,7 +163,13 @@ class NaturalMouth:
                                       borderMode=cv.BORDER_REPLICATE)
             visual_input=self.crop(aligned)
         current=blend.reference(visual_input,self.ref,p,risk)
+        steps,tweens,protected=blend.steps,blend.tweens,blend.protected
         out=blend.predict(self,current,p,t,rest)
+        self.report['inferences']+=blend.steps-steps
+        self.report['tweens']+=blend.tweens-tweens
+        self.report['protectedFrames']+=blend.protected-protected
+        if linked:
+            return self.linked(b,roi,x,y,span,mx,my,p,t,risk,out,rest)
         blend.blend(roi,mx-x,my-y,p,risk,out,rest)
         # Drive the chin from the emitted mouth, local stress and vowel.
         # Smooth the jaw alone. A lip seal should stay crisp on a short /p/.

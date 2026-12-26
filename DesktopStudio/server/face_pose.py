@@ -8,6 +8,10 @@ from engine import A, offsets, smooth
 
 # Pose entries up through 41 retain the old source contour, yaw and nose.
 ROLL, LEFT, RIGHT, CHIN, TRUST = range(42,47)
+# Displacements are in units of face span in the local axes, never screen px.
+SOURCE_JAW, SOURCE_SEAM, SOURCE_WIDTH = range(47,50)
+NEUTRAL={0:232,1:34,2:238,3:212,4:239,5:239,
+         11:51,12:118,13:238,14:0,15:107,16:99,17:113,18:0}
 
 def seam_bias(samples):
     """Use a bounded, constant bias only on reliable closed-mouth takes."""
@@ -59,10 +63,10 @@ def track_for(action):
     manifest=A/'faces.json'
     records=json.loads(manifest.read_text('utf8')) if manifest.exists() else {}
     bias=seam_bias(records.get(str(action),{}).get('seam',[]))
-    return FaceTrack(raw,np.asarray(boxes,'f'),lip,7<=action<=10,bias)
+    return FaceTrack(raw,np.asarray(boxes,'f'),lip,7<=action<=10,bias,NEUTRAL.get(action))
 
 class FaceTrack:
-    def __init__(self,raw,boxes,lip,closed,seam=0.):
+    def __init__(self,raw,boxes,lip,closed,seam=0.,neutral=None):
         original=boxes[:,1:]
         span=boxes[:,0]
         unit=float(np.median(span))*.007
@@ -91,15 +95,39 @@ class FaceTrack:
         # Remove jitter in head-local coordinates. A talking legacy source
         # must not impose its own changing mouth opening on the new audio.
         stable=stabilize(local,.0035)
+        measured=np.zeros((len(size),3),'f')
         if not closed:
-            typical=np.median(stable[:,1])
-            stable[:,1]=typical+np.clip(stable[:,1]-typical,-.018,.018)
+            # Estimate a *closed* anchor from this take's calibration frame.
+            # A slow change of pitch can move this anchor. The recorded vowel
+            # cannot. Never low-pass absolute head translation or rotation here.
+            if neutral is None:neutral=int(np.argmin(local[:,1]))
+            pitch=((nose-pts[:,:2].mean(1))*vertical).sum(1)/size
+            pitch=cv.GaussianBlur(pitch[:,None],(1,35),0,sigmaY=6,
+                                  borderType=cv.BORDER_REPLICATE).ravel()
+            delta=np.clip(pitch-pitch[neutral],-.025,.025)
+            profile=smooth((abs(lip[:,40])-.21)/.39)
+            stable[:,1]=np.clip(local[neutral,1],.119,.138)-.21*delta+.008*profile
+            # Corner resizing from puckering must not pull the centre across
+            # the face. Keep the real lateral shift on turns.
+            stable[:,0]=.64*stable[:,0]+.36*(np.median(local[:,0])-
+                             .30*((nose-pts[:,:2].mean(1))*axis).sum(1)/size)
         bound=nose+size[:,None]*(stable[:,:1]*axis+stable[:,1:]*vertical)
-        centre=mouth+(.32 if closed else .78)*(bound-mouth)
+        centre=mouth+.32*(bound-mouth) if closed else bound
         error=np.linalg.norm(mouth-original,axis=1)/span
         trust=1.-smooth((error-.019)/.031)
         centre=original+trust[:,None]*(centre-original)
         jaw=np.clip(((chin-centre)*vertical).sum(1)/size,.215,.39)
+        if not closed:
+            # Measure the old jaw on the *actual* source frames. Filtering
+            # the mouth itself too heavily leaves old vowels behind after
+            # inverse warping. Only the neutral length varies slowly.
+            length=((.78*raw[:,4]+.22*chin-nose)*vertical).sum(1)/size
+            base=np.clip(length[neutral],.395,.433)-.46*delta+.024*profile
+            measured[:,0]=np.clip(length-base,-.046,.139)
+            measured[:,1]=np.clip((((.78*raw[:,3]+.22*mouth)-centre)*vertical).sum(1)/size,-.035,.095)
+            width=((pts[:,6]-pts[:,5])*axis).sum(1)/size
+            measured[:,2]=np.clip(width-width[neutral],-.122,.075)*(1-profile)
+            jaw=base-stable[:,1]
         # Project the actual corner positions onto the head's transverse
         # axis. Normalising to this actor's frontal width avoids replaying
         # a rounded vowel from a speaking source as extra perspective.
@@ -115,7 +143,7 @@ class FaceTrack:
         # old matte when the new origin differs by less than one pixel.
         ring=original[:,None,:]+lip[:,:40].reshape(-1,20,2)*span[:,None,None]
         self.frames=np.column_stack((size,centre,ring.reshape(240,40),lip[:,40],
-                        original[:,1]+span*lip[:,41],roll,halves,jaw,trust)).astype('f')
+                        original[:,1]+span*lip[:,41],roll,halves,jaw,trust,measured)).astype('f')
 
     def sample(self,k,z,box):
         row=self.frames[k]+(self.frames[k+1]-self.frames[k])*z

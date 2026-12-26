@@ -62,6 +62,7 @@ class Settings(BaseModel):
     follow:bool=True
     gaze:bool=True
     adaptive:bool=True
+    lip_quality:Literal['natural','light']='natural'
     delivery:Literal['natural','warm','energetic','clear','original']='natural'
     emphasis:str=Field('',max_length=100)
 
@@ -189,7 +190,7 @@ async def lifespan(app):
         with speaker.lock:speaker.close()
 
 
-app=FastAPI(title="带货精灵 CPU",version="1.7.1",lifespan=lifespan)
+app=FastAPI(title="带货精灵 CPU",version="1.8",lifespan=lifespan)
 
 @app.middleware("http")
 async def access(request:Request,call_next):

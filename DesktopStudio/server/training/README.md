@@ -1,6 +1,40 @@
-# 小羽 Server 1.6 训练与复核
+# 小羽 Server 1.8 训练与复核
 
-推理包包含两份新 ONNX 权重，不必在服务器上训练。训练机使用项目内已有的 RTX 4070 Laptop、PyTorch、FeatherTalk、ONNX 和 VGG19 缓存。推理机只用 CPU，不安装 PyTorch。以下命令在 DesktopStudio 执行。
+## V1.8 训练与部署
+
+生产包自带 CPU 所需的 ONNX 和轨迹，用户无需运行以下训练命令。开发机在 DesktopStudio 中工作。保留 V1.6 的 192 模型权重、FeatherTalk 声学模型、本地 VGG19 缓存、lab614 原片和语音特征、lab616 的分段、模板广场版 02、03、05、06、08、09、10 原片。系统 Python 负责解码和 MediaPipe 标注，项目的训练虚拟环境使用本地 NVIDIA GPU。
+
+```powershell
+python -B server/training/test_sequence18.py
+python -B server/training/sequence18.py
+..\.offline\venv\Scripts\python.exe -B server/training/align18.py
+..\.offline\venv\Scripts\python.exe -B server/training/align18.py --assemble
+..\.offline\venv\Scripts\python.exe -B server/training/meter18.py
+..\.offline\venv\Scripts\python.exe -B server/training/train18.py
+..\.offline\venv\Scripts\python.exe -B server/training/oral18.py --prepare
+..\.offline\venv\Scripts\python.exe -B server/training/oral18.py --fit
+..\.offline\venv\Scripts\python.exe -B server/training/oral18.py --fit --horizontal
+python -B server/prepare.py
+python -B test_server18.py
+python -B server/training/heldout18.py
+python -B server/training/clock18.py
+python -B server/training/phase_audit18.py
+```
+
+1. sequence18.py 从原片逐帧提取浮点眼轴、牙齿周围的内唇轮廓和下颌信息。按眼轴旋正，在原始像素网格上裁片后缩小到 256。review18/training/native 用源文件摘要校验缓存。
+2. align18.py 只对新增的七条近景估计音画偏移。用固定闭口参考的旧模型预测口型，比较每六秒内真实与预测的嘴部变化，并检查前后半段的偏移一致性。该方法用于筛查，不能给出逐音素的真实时间。M02、M14 固定作验证，M04、M17 固定作留出对照。所有新增素材仅用于训练。
+3. 每一组九张连续画面来自同一段 24 帧原片，直接映射到最近的 50 Hz 声学中心，保留前后二十个特征的上下文，禁止跨段。参考帧和目标组间隔至少十张。训练按四种起始相位分组，三轮分别遍历前三组。验证和留出窗口彼此不重叠。
+4. meter18.py 单独训练口型测量网络。它从模型输出裁取 96 × 56 的小块，估计归一化唇缝宽度、横向嘴宽和嘴角高度。测量结果和头部姿态驱动下半脸运动。屏幕上闭嘴锚点与原片开口中心是两个位置，测量网络的输入必须以预测的唇缝为中心。
+5. train18.py 从连续五帧版权重出发，冻结图像编码器和语音编码器。监督信号含唇缘、内唇、嘴角、下半脸、连续图像的一阶和二阶差值，以及口腔内低色度高亮区域和该区域的亮度变化。后两项是牙齿可见性的近似，不能分辨每颗牙。按验证集综合误差选检查点，选好后才用相同参考帧和音频在 M04、M17 比较。192 版输出在同一 256 网格上计算误差。
+6. oral18.py 使用同样的数据划分，只保留互不重叠的九帧窗口。在 128 × 72 的口腔区先学习还原人为模糊的同一画面，再结合解码结果和同时刻原片监督局部纹理。第二次微调限制横向明暗细节，保留原有颜色，并按连续帧亮度误差和牙齿亮区对比度选择权重。运行时仅使用 enamel.onnx，先检查开口、停顿及转头角度，三通道亮度修正相同，绝对改变量最多为 16 个灰度级。切勿将原始训练强度的单项评价当成最终视频指标。
+7. 运行时每次预测一张图，按镜头保留连续的唇缝、嘴角和下颌状态。九帧用于训练，服务无需将九张 1080p 图片同时交给模型。检查 review18/training 下的 meter.json、training.json 和 enamel.json。组装程序校验三份 ONNX 文件的摘要并写入 ServerV18/assets。替换模型后需要重启对应的服务。
+8. heldout18.py 固定参考脸和原有声学特征，对照 192 与 256 的原始开口曲线。clock18.py 用原始波形重新运行服务端语音编码、50 Hz 特征处理和下颌控制。正偏移表示预测更晚。在每段内分别检查全段和发声区间，后者剔除停顿和停顿边缘 40 毫秒。有些原片在无声段仍露齿微笑，产品要求此时闭唇，这会影响整段相关性。这两项检查均不代表逐音素人工标注或最终视频的质量。
+
+9. phase_audit18.py 只作独立复核。它从模板广场版 01、04、07 原片提取缓存，检查这三条片源没有进入本轮训练、验证或留出对照。对每条原声固定参考脸和停顿时间，不添加文字提示，分别让模型预测延后 20 毫秒、保持原时间、提前 20 或 40 毫秒。结果存放在 review18/training/audit18.json。active 统计发声区间，r 是开口相关系数，mae 是把脸宽换算为 220 像素后的平均绝对误差。原片只有每秒 24 帧，不能把单条片的最佳偏移直接用于所有配音。
+
+## 旧版依赖与训练记录
+
+如果已具备 192 权重和 Kokoro 时长分支，跳过本节。以下命令在 DesktopStudio 执行。
 
 ```powershell
 python -B server/training/prepare_hd.py
@@ -10,8 +44,6 @@ python -B server/training/prepare_hd.py
 ..\.offline\venv\Scripts\python.exe -B server/training/extract_timing.py
 python -B server/training/test_temporal.py
 ..\.offline\venv\Scripts\python.exe -B server/training/temporal.py
-python -B server/prepare.py
-python -B test_server16.py
 ```
 
 训练读取 lab614/raw 的 M01 至 M20 原片、lab614/qc 的关键点和 HuBERT 特征，按 lab616/cuts.json 的时间校正和角色划分剪辑。原片为 768 × 1344、24 帧，口部样本按 25 Hz 选最近原始帧，存在相邻重复采样。训练集 4225 个采样点，M02 与 M14 共 598 个验证采样点，M04 与 M17 共 642 个留出采样点。各条视频仅属一个分组。为避免越过片段边界，排除窗口不全及参考帧不足的采样点，得到 3616、514、558 个有效起点。
@@ -35,4 +67,4 @@ python -B test_server16.py
 
 ## 版本对照
 
-用 python server/prepare.py --baseline 可以在未启动的 ServerV16 测试目录中装入 V1.5 口型权重，单测定位和形变。正式组装请在部署前运行不带此选项的 python server/prepare.py，并确认 assets/feathertalk_192.onnx 的校验值与 training.json 一致。切换权重需重新启动相应的服务实例，避免复用内存中已加载的模型。此过程不会写入 ServerV15。
+正式部署前运行不带选项的 python server/prepare.py。历史实验选项 --baseline 仅将轻量档的 192 权重替换为 V1.5，保留 1.8 的联动和 256 权重。组装目录始终为 ServerV18，服务运行时请勿更换权重。

@@ -7,8 +7,8 @@ from engine import A, net, smooth
 from prosody import PARAMS
 
 # Closed, rounded, broad, labiodental, spread, sibilant.
-GROUPS=('ㄅ ㄆ ㄇ p b m','ㄛ ㄨ ㄩ 我 中 用 ㄡ 又 王 为 翁 u ʊ o O ʷ w',
-        'ㄚ ㄞ ㄠ ㄢ ㄤ 压 言 阳 万 a ɑ æ ɒ ʌ A','ㄈ f v',
+GROUPS=('ㄅ ㄆ ㄇ p b m','ㄛ ㄨ ㄩ 我 中 用 ㄡ 又 王 为 文 瓮 元 云 月 u ʊ o O ʷ w',
+        'ㄚ ㄞ ㄠ ㄢ ㄤ 压 言 阳 万 要 穵 外 a ɑ æ ɒ ʌ A','ㄈ f v',
         'ㄧ ㄝ ㄟ 阴 应 i ɪ j','ㄙ ㄕ ㄗ ㄓ ㄘ ㄔ ㄒ s z ʃ ʒ ʦ ʣ')
 SHAPES={c:i for i,g in enumerate(GROUPS) for c in g.split()}
 PUNCT=re.compile(r'[^,.!?;:、\n]+[,.!?;:、]?')

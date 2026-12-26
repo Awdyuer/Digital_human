@@ -5,11 +5,11 @@ import numpy as np
 import json
 from engine import A, smooth
 from articulation import SpeechFrames, detail
-from face_pose import track_for, ROLL, LEFT, RIGHT, TRUST
+from face_pose import track_for, ROLL, LEFT, RIGHT, TRUST, NEUTRAL, SOURCE_WIDTH
+from linkage import Motion
 
 # New neutral frames are picked from the same source as the driven lip contour.
-CLOSED = {0:232, 1:34, 2:238, 3:212, 4:239, 5:239,
-          11:51, 12:118, 13:238, 14:0, 15:107, 16:115, 17:113, 18:0}
+CLOSED = NEUTRAL.copy()
 CLOSED.update({int(k):v['neutral'] for k,v in json.loads((A/'actions12.json').read_text('utf8')).items()})
 
 
@@ -25,6 +25,18 @@ def side_scales(yaw,left,right,live=0.):
     # Preserve measured asymmetry. At extreme yaw never collapse the
     # occluded teeth into a line, even with uncertain corner detection.
     return .192+amount*(half-.192)
+
+
+def profile_projection(yaw,center,sides):
+    # On an oblique face the seam and the far corner approach each other.
+    # Project them together, keeping the midline inside the visible cheek.
+    turn=float(smooth((abs(yaw)-.265)/.335))
+    if not turn:return center,sides
+    result=sides.copy()
+    far=int(yaw>0)
+    result[far]*=1.-.158*turn
+    center+=turn*(-.012*np.sign(yaw)-center)
+    return center,result
 
 
 def opening(out):
@@ -67,6 +79,8 @@ def occlude(pred,dx,dy,seal,fricative):
 class LipBlend(SpeechFrames):
     def __init__(self, take):
         super().__init__(take)
+        self.motion=Motion(take.a)
+        self.state=None
         self.live_rest = 7 <= take.a <= 10
         index = CLOSED[take.a]
         ref, (_,_,w,x,y) = take.get(index)
@@ -104,6 +118,19 @@ class LipBlend(SpeechFrames):
                 risk=max(identity,risk*.56)
             else:
                 risk=max(.08,risk)
+                if len(p)>SOURCE_WIDTH:
+                    # The source may be halfway through a different word.
+                    # Only the cheek, nose and illumination outside the mouth
+                    # come from the live frame. Keep a single closed identity.
+                    n=len(src)
+                    yy,xx=np.ogrid[:n,:n]
+                    radius=((xx+.5-n*.5)/(.263*n))**2+((yy+.5-.385*n)/(.213*n))**2
+                    # The moving lower jaw also leaked the old phoneme
+                    # through the network's unmasked reference channels.
+                    jaw=smooth((yy/n-.28)/.26)*smooth((.49-abs(xx/n-.5))/.19)
+                    native=(1.-float(risk))*float(p[TRUST])*smooth((radius-1.)/.68)*(1.-.91*jaw)
+                    self.live_share=0.
+                    return cv.blendLinear(src,neutral,native.astype('f'),(1.-native).astype('f'))
             risk=max(float(risk),1.-float(p[TRUST]))
             self.live_share=1.-risk
         elif self.live_rest and len(src)==192:
@@ -152,6 +179,8 @@ class LipBlend(SpeechFrames):
         extreme=smooth((abs(yaw)-.31)/.24)
         if extreme:
             sides+=extreme*(np.clip(sides,.086,.243)-sides)
+        if tracked:
+            center,sides=profile_projection(yaw,center,sides)
         dx = xx-center
         bilabial,rounded,wide,fricative,spread,hiss=self.cue
         strength=(1-.72*turn)*(1-rest)
@@ -167,15 +196,25 @@ class LipBlend(SpeechFrames):
             if extreme:
                 v += 152*extreme*.38*(yy-slope*dx-.012)*smooth((np.sign(yaw)*dx+.012)/.13)
             dy=yy-slope*dx
-            amount,mid=opening(out)
+            state=self.state
+            amount,mid=opening(out) if state is None else (min(1.5,state.gap*14.),0.)
             # Only correct a residual gap. If the model is already closing,
             # trust its natural contact and release over the estimated phone.
             falling=max(0.,self.opening-amount)
             residual=smooth((amount-.065)/.48)*(1-.67*smooth(falling/.48))
-            seal=max(rest,.44*bilabial*strength*residual)
+            seal=rest if state is not None else max(rest,.44*bilabial*strength*residual)
             self.opening+=.65*(amount-self.opening)
             self.seam+=.54*(mid-self.seam)
             lane=smooth((.216-abs(dx))/.095)*smooth((.16-abs(dy))/.068)
+            if state is not None:
+                # Subtract the excess only once. Conserve the contour and
+                # central axis of the actual vowel on both sides of the seam.
+                contact=bilabial*smooth((.045-state.gap)/.025)
+                v+=lane*(76.*state.squeeze)*np.tanh(dy/(.019-.010*contact))
+                edge=smooth((abs(dx)-.081)/.101)*smooth((.29-abs(dx))/.086)
+                edge*=smooth(1.-((dy+.024)/.129)**2)
+                u-=152.*.0095*state.corner*np.sign(dx)*edge
+                v+=152.*.009*state.corner*edge
             # Shrink the cavity before restoring the original closed lips.
             # A smooth asymmetric warp leaves the corners and philtrum intact.
             if seal>.002:
@@ -188,7 +227,7 @@ class LipBlend(SpeechFrames):
                                   +1.12*fricative*smooth((dy+.009)/.034))
             pred = cv.remap(out, np.broadcast_to((u+.5)*scale-.5, roi.shape[:2]).astype("f"),
                             ((v+.5)*scale-.5).astype("f"), cv.INTER_LINEAR, borderMode=cv.BORDER_REPLICATE)
-            occlude(pred,dx,dy,seal,fricative*strength)
+            occlude(pred,dx,dy,max(seal,1.65*state.pressure) if state else seal,fricative*strength)
         if self.live_rest and rest > 0:
             pred += (roi-pred)*smooth((rest-.18)/.82)
         elif rest > 0:
