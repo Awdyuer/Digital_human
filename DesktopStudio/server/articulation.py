@@ -92,7 +92,9 @@ class SpeechFrames:
             n,pred=self.ahead
             self.ahead=None
             if stable and n==i:return key(pred)
-        if (stable and self.last[0]==i-1 and i*2+4<len(mouth.rest) and
+        # Never predict a spare endpoint on the first frame of a product cut.
+        if (stable and self.last[0]==i-1 and i+1<getattr(self,'end_frame',np.inf)
+            and i*2+4<len(mouth.rest) and
             (guard is None or not guard[i+1]) and
             np.max(mouth.rest[max(0,i*2-2):i*2+4])<.08):
             future=run((i+1)/50)

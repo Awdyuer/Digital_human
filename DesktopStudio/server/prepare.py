@@ -1,4 +1,4 @@
-"""Assemble Server 1.8 separately. Leave earlier installations untouched."""
+"""Assemble Server 1.9 separately. Leave earlier installations untouched."""
 from pathlib import Path
 import json
 import shutil
@@ -26,7 +26,7 @@ def publish(source,target):
 
 here = Path(__file__).resolve().parent
 src = here.parent
-dest = src/'ServerV18'
+dest = src/'ServerV19'
 pack = src/'WindowsV031/app'
 cache = src/'review12/pack'
 manifest = cache/'actions12.json'
@@ -40,6 +40,9 @@ dest.mkdir(exist_ok=True)
 for name in ('assets','examples'):
     if not (dest/name).exists():
         shutil.copytree(pack/name,dest/name)
+from backdrops import PLATES
+for code in PLATES:
+    publish(here/'backgrounds'/f'{code}.png',dest/'assets'/f'set-{code}.png')
 for name in ('engine.py','speech.py','compose.py','contact.py','accelerate.py','writing.py','cloud.py'):
     publish(src/name,dest/name)
 for name in ('lama256.onnx','fastsam-s.onnx','yolo11n-seg.onnx','LaMa-LICENSE.txt','InstanceModels.txt','AGPL-3.0.txt'):

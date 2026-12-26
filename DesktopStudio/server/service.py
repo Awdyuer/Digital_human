@@ -29,7 +29,8 @@ from isolation import isolate
 import story
 import prosody
 import studio_store as store
-from writing import draft, STYLES
+from writing import draft, STYLES, VARIANTS
+from backdrops import BACKGROUNDS, thumbnail
 import cloud
 
 cv.ocl.setUseOpenCL(False)
@@ -47,6 +48,8 @@ class Settings(BaseModel):
     blink: bool=True
     expression: bool=True
     studio: bool=True
+    background: str='studio'
+    draft_style: int=Field(0,ge=0,lt=len(STYLES))
     auto: bool=True
     sub: bool=True
     size: int=Field(100,ge=50,le=160)
@@ -62,7 +65,7 @@ class Settings(BaseModel):
     follow:bool=True
     gaze:bool=True
     adaptive:bool=True
-    lip_quality:Literal['natural','light']='natural'
+    lip_quality:Literal['auto','natural','light']='auto'
     delivery:Literal['natural','warm','energetic','clear','original']='natural'
     emphasis:str=Field('',max_length=100)
 
@@ -152,7 +155,8 @@ def render(job,cancel):
         movie=export(cfg,image,progress,check)
         check()
         report=dict(isolation=report,timeline=cfg['_timeline'],height=height,fps=fps,mouth=cfg.get('_mouth'),
-                    category=category(settings),delivery=settings['delivery'],backend=cfg.get('backend'))
+                    category=category(settings),delivery=settings['delivery'],backend=cfg.get('backend'),
+                    background=settings['background'] if settings['studio'] else 'source')
         store.finish(key,time.monotonic()-start,'done','已完成',movie,report)
 
 
@@ -190,7 +194,7 @@ async def lifespan(app):
         with speaker.lock:speaker.close()
 
 
-app=FastAPI(title="带货精灵 CPU",version="1.8",lifespan=lifespan)
+app=FastAPI(title="带货精灵 CPU",version="1.9",lifespan=lifespan)
 
 @app.middleware("http")
 async def access(request:Request,call_next):
@@ -223,10 +227,17 @@ def scripts():
 @app.get("/api/options")
 def options():
     return dict(version=app.version,categories=CATEGORIES,mixes=list(MIX)+list(SINGLE),styles=STYLES,examples=EXAMPLES,
+                draft_variants=VARIANTS,backgrounds={**BACKGROUNDS,'source':'原背景'},
                 mix_groups=mix_groups(),mix_hints={k:v.hint + (' 落地商品改用全身动作。' if v.floor else '')
                                                 for k,v in story.THEMES.items()},
                 motions=story.MODES,deliveries=prosody.STYLES,labels=LABELS,default_mix=Settings.model_fields['mix'].default,
                 deepseek=bool(PASSWORD and os.getenv("DEEPSEEK_API_KEY")))
+
+@app.get("/api/backgrounds/{code}")
+def backdrop(code:str):
+    if code not in BACKGROUNDS and code!='source':
+        raise HTTPException(404)
+    return Response(thumbnail(code),media_type='image/jpeg',headers={'Cache-Control':'private, max-age=86400'})
 
 @app.get("/examples/{name}")
 def example(name:str):
@@ -238,13 +249,20 @@ class Copy(BaseModel):
     name:str=Field(min_length=1,max_length=60)
     points:str=Field("",max_length=240)
     group:str=Field("",max_length=80)
-    style:int=Field(0,ge=0,le=7)
+    style:int=Field(0,ge=0,lt=len(STYLES))
+    variant:int=Field(0,ge=0,lt=VARIANTS)
+    choices:bool=False
     online:bool=False
 
 @app.post("/api/draft")
 def write(data:Copy):
     if not data.online:
-        return {"text":draft(data.name,data.points,data.group,data.style)}
+        def generate(i):
+            return draft(data.name,data.points,data.group,data.style,i)
+        if data.choices:
+            variants=[generate(i) for i in range(VARIANTS)]
+            return {"text":variants[data.variant],"choices":variants}
+        return {"text":generate(data.variant)}
     key=os.getenv("DEEPSEEK_API_KEY")
     if not key or not PASSWORD:
         raise HTTPException(400,"请在服务器配置访问密码与 DeepSeek 密钥")
@@ -256,6 +274,8 @@ def write(data:Copy):
         raise HTTPException(502,"写稿失败，请检查模型、密钥或网络")
 
 def validate_settings(cfg):
+    if cfg.background not in BACKGROUNDS:
+        raise HTTPException(422,'请重新选择视频背景')
     if cfg.mix not in MIX and cfg.mix not in SINGLE or not cfg.name.strip():
         raise HTTPException(422,"请填写品名、文案并选择有效动作")
     if cfg.category not in CATEGORIES:

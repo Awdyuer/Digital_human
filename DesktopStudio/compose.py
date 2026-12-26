@@ -34,7 +34,10 @@ def audio(cfg,folder,check):
     return wav,pcm
 
 @lru_cache(4)
-def room(q,floor=False):
+def room(q,floor=False,background='studio'):
+    if background!='studio':
+        from backdrops import render
+        return render(background,q,floor)
     b=asset('floor.png' if floor else 'studio.png')
     if floor:return cv.resize(b,(int(720*q),int(1280*q)))
     i=round(len(b)*.661);top=round(795*q)
@@ -113,6 +116,7 @@ class Scene:
                 mat[:,2]+=[(box-w)/2,(box-h)/2]
                 item=trim(cv.warpAffine(item,mat,(box,box)))
         self.gpu=None;self.cfg=cfg;self.item=item;self.studio=cfg['studio'];self.previous=None
+        self.background=cfg.get('background','studio') if self.studio else 'studio'
         self.lip_source=None
         self.shots=(self.director.shots(cfg,duration,self.kind,pcm) if self.smart
                     else plan(cfg['mix'],duration,item is not None))
@@ -155,14 +159,15 @@ class Scene:
         W,H=int(720*q),int(1280*q)
         floor=self.floor if self.smart else bool(self.item is not None and re.search('折叠椅|露营椅|folding chair',cfg['name'],re.I))
         start,end,a=next((s for s in self.shots if t<s[1]),self.shots[-1])
+        if hasattr(mouth,'mark_shot'):mouth.mark_shot(start,end,a)
         phase=(t-start)/(end-start)
         if a==6 and self.smart:
-            b=self.director.soft_room(q,floor,self.flat).copy()
+            b=self.director.soft_room(q,floor,self.flat,self.background).copy()
             index=sum(s<start and action==6 for s,_,action in self.shots)
             phrase=self.timeline[2*index+1]['phrase']
             b=self.display.detail(b,index,phase,phrase)
         elif a==6:
-            b=room(q).copy();z=float(smooth(phase))
+            b=room(q,False,self.background).copy();z=float(smooth(phase))
             paste(b,self.item,360,945,480+185*z,640+200*z,True)
         else:
             if self.previous!=start:
@@ -179,6 +184,7 @@ class Scene:
                 self.take.fps=cfg.get('fps',25)
                 self.take.adaptive=cfg.get("adaptive",True)
                 mouth.blender=LipBlend(self.take)
+                mouth.blender.end_frame=round(end*50)
                 self.lip_source=start
             precise=not self.gpu and getattr(mouth,'subpixel',False)
             if not self.gpu:
@@ -216,13 +222,13 @@ class Scene:
                     if floor:
                         horizon=round((self.director.grounding.STAND+24)*q)
                         self.director.grounding.recover(im,self.take)
-                if self.gpu:layer,g,p=self.gpu.project(self.take,t-start,scale*q,dx*q,dy*q,W,horizon,room(q,floor))
+                if self.gpu:layer,g,p=self.gpu.project(self.take,t-start,scale*q,dx*q,dy*q,W,horizon,room(q,floor,self.background))
                 elif self.smart:layer,area=viewport.project(im,scale*q,dx*q,dy*q,W,horizon)
                 else:layer=cv.warpAffine(im,np.float32([[scale,0,dx],[0,scale,dy]])*q,(W,horizon),flags=cv.INTER_CUBIC)
                 if mouth:
                     geo=(g*scale+np.array([dx,dy,0,dx,dy]))*q
                     mouth.draw(layer,geo if precise else np.rint(geo).astype(int),p,t)
-                b=room(q,floor).copy()
+                b=room(q,floor,self.background).copy()
                 if self.gpu:cv.cvtColor(layer,cv.COLOR_BGRA2BGR,dst=b[:horizon])
                 elif self.smart:
                     if floor:self.director.grounding.cast(b,layer,q)
@@ -307,7 +313,7 @@ def _export(cfg,item,progress,check,preview=False):
             mouth=NaturalMouth(pcm,cfg)
         else:
             mouth=Mouth(pcm,gpu,cfg.get('detail',True),per_take=scene.smart)
-        dml='DmlExecutionProvider' in mouth.net.get_providers()
+        dml=gpu and 'DmlExecutionProvider' in mouth.net.get_providers()
         path=('DirectML' if dml else 'CPU')+' / '+('NVENC' if hw else 'x264')
         if gpu:scene.gpu=projector()
         if scene.gpu:path+=' / OpenCL'

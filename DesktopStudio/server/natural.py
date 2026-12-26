@@ -1,4 +1,4 @@
-"""Server 1.8: replace recorded speech and articulate the lower face together."""
+"""CPU speech animation, with one visual decoder per camera shot."""
 from functools import lru_cache
 import cv2 as cv
 import numpy as np
@@ -10,9 +10,13 @@ from face_pose import canonical, ROLL, CHIN, TRUST, SOURCE_WIDTH
 from articulation import protection, acoustic_curve
 from linkage import articulate, readout, oral_detail
 
-def model_size(cfg):
+def model_size(cfg, face_width_1080=None):
     if not cfg.get('detail',True):return 144
-    return 192 if cfg.get('lip_quality')=='light' else 256
+    quality=cfg.get('lip_quality','auto')
+    # A wide shot projects a face no larger than the light decoder's crop.
+    # Use the output framing, since a full-length take may be strongly zoomed.
+    wide=face_width_1080 is not None and face_width_1080<=192
+    return 192 if quality=='light' or (quality=='auto' and wide) else 256
 
 
 @lru_cache(3)
@@ -67,15 +71,18 @@ class NaturalMouth:
     def __init__(self,pcm,cfg):
         self.blender=None
         self.prev=None
+        self.cfg=cfg
+        self.shot=None
         self.size=model_size(cfg)
-        self.net=visual(self.size)
         wave=(pcm-pcm.mean())/max(pcm.std(),1.e-5)
         # The first and last 400 ms need acoustic context too. Encode
         # silence in waveform space so attention sees valid HuBERT vectors.
         padded=np.pad(wave,(6400,7360))
-        self.feat=feature_net().run(None,{'waveform':padded[None]})[0].reshape(-1,1024)
+        encoder=feature_net()
+        self.feat=encoder.run(None,{'waveform':padded[None]})[0].reshape(-1,1024)
         self.feat=acoustic_curve(self.feat)
-        self.ref=self.crop(asset('frontal.jpg'))
+        self.frontal=asset('frontal.jpg')
+        self.ref=self.crop(self.frontal)
         power=np.sqrt(np.mean(np.pad(pcm,(0,-len(pcm)%160)).reshape(-1,160)**2,axis=1))
         self.rest=rest_curve(power)
         self.cues,count=cue_plan(power,cfg)
@@ -86,7 +93,33 @@ class NaturalMouth:
                        'trackedFrames':0,'fallbackFrames':0,'follow':'face-1.8',
                        'linkedFrames':0,'neutralizedFrames':0,'protectedFrames':0,
                        'inferences':0,'tweens':0,'limitedFrames':0,'oralFrames':0,
-                       'timing':'kokoro' if count else 'audio','provider':self.net.get_providers()[0]}
+                       'timing':'kokoro' if count else 'audio','provider':encoder.get_providers()[0],
+                       'shots':[],'skippedFrames':0}
+    @property
+    def net(self):
+        # Don't load 256 up front on a wide-only job. The process cache keeps
+        # the same CPU sessions across inserts, shot changes and queued jobs.
+        return visual(self.size)
+    def mark_shot(self,start,end,action):
+        if self.shot is None or self.shot['start']!=start:
+            self.shot=dict(start=start,end=end,action=action,model=None,frames=0,inferences=0)
+            self.report['shots'].append(self.shot)
+            if action==6:
+                # No predictor, jaw motion, or temporal state on a product cut.
+                self.blender=self.prev=None
+        self.shot['frames']+=1
+        if action==6:self.report['skippedFrames']+=1
+    def select_shot(self,face_width_1080):
+        # Lock the choice at the cut. Zoom, nods and small tracking fluctuations
+        # must never change the resolution of a decoder's interpolation history.
+        size=model_size(self.cfg,face_width_1080)
+        if size!=self.size:
+            self.size=size
+            self.ref=self.crop(self.frontal)
+        model=f'feathertalk_{self.size}'
+        self.shot.update(model=model,faceWidth1080=round(float(face_width_1080),1))
+        self.report['model']=('mixed' if any(s['model'] not in (None,model)
+                                             for s in self.report['shots']) else model)
     def crop(self,img):
         border=round(self.size/36)
         n=self.size+2*border
@@ -137,6 +170,7 @@ class NaturalMouth:
         blend.span=float(span) if tracked else None
         if self.prev is not blend:
             self.prev=blend
+            if self.shot is not None:self.select_shot(span*1080/b.shape[1])
             blend.input=(canonical(blend.ref_input,*blend.ref_key,self.size)
                          if tracked else self.crop(blend.ref_input))
             self.jaw=self.spread=0.
@@ -166,6 +200,7 @@ class NaturalMouth:
         steps,tweens,protected=blend.steps,blend.tweens,blend.protected
         out=blend.predict(self,current,p,t,rest)
         self.report['inferences']+=blend.steps-steps
+        if self.shot is not None:self.shot['inferences']+=blend.steps-steps
         self.report['tweens']+=blend.tweens-tweens
         self.report['protectedFrames']+=blend.protected-protected
         if linked:

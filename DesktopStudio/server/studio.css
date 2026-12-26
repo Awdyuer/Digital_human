@@ -196,7 +196,20 @@ dialog #notice{position:sticky;bottom:0;transform:none;left:0;max-width:100%;mar
  .libraryHelp{grid-column:1/-1}
  .libraryHelp p{margin-left:auto;width:auto}
 }
-.quickDraft{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:12px}
+.quickDraft{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+#scenes{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px;margin:10px 1px 14px}
+#scenes button{padding:0;display:flex;flex-direction:column;position:relative;font-size:12px;color:var(--mute);gap:5px;border-radius:7px}
+#scenes img{display:block;width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:7px;background:var(--canvas)}
+#scenes button:hover img{outline:2px solid #bfd9d0}
+#scenes [aria-pressed=true]{color:var(--brand);font-weight:650}
+#scenes [aria-pressed=true] img{outline:2px solid var(--brand);outline-offset:1px}
+#scenes svg{display:none;position:absolute;top:4px;right:3px;padding:2px;border-radius:50%;background:var(--brand);color:white;width:15px;height:15px}
+#scenes [aria-pressed=true] svg{display:block}
+#sceneName{color:var(--brand);font-weight:550}
+#draftOptions{margin:15px 0}
+#draftOptions p{margin-bottom:7px}
+#versions button{padding-inline:6px}
+#review .right{flex-wrap:wrap}
 .quickDraft #draft{font-size:14px;gap:5px;padding:9px 12px;white-space:nowrap}
 #script .autoDraft{display:flex;align-items:center;gap:8px;margin:11px 0 4px;cursor:pointer}
 #draftHint{display:block;font-size:12px;line-height:1.5}

@@ -1,10 +1,10 @@
 services:
   studio:
     build: .
-    image: daihuo-studio:1.8
+    image: daihuo-studio:1.9
     pull_policy: never
     ports:
-      - "${STUDIO_BIND:-127.0.0.1}:${STUDIO_PORT:-8775}:8000"
+      - "${STUDIO_BIND:-127.0.0.1}:${STUDIO_PORT:-8776}:8000"
     cpus: 2
     mem_limit: 4g
     restart: unless-stopped

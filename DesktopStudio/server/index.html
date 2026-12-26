@@ -14,7 +14,7 @@
     <svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#006857"/>
     <path d="M9 13h21l1 14a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4l1-14M15 13v-2a5 5 0 0 1 10 0v2" stroke="#e0ffe9" stroke-width="2" stroke-linejoin="round"/>
     <path d="m17 17 9 5-9 5z" fill="#b4f4cd"/></svg>
-    <b>带货精灵</b><span class="version" title="自然面部联动增强版">1.8</span>
+    <b>带货精灵</b><span class="version" title="分镜口型与离线创作">1.9</span>
   </div>
   <div class="row actions">
     <span id="status" class="status">连接中</span>
@@ -71,6 +71,7 @@
     <div id="fields">
       <section id="script" class="pane">
         <label for="name">商品名称</label><input id="name" maxlength="60" placeholder="例如 红色运动鞋">
+        <div class="row"><label for="style">离线口播风格</label><small id="styleCount"></small></div>
         <div class="quickDraft">
           <select id="style" aria-label="写稿风格"></select>
           <button class="soft" id="draft"><i data-icon="spark"></i>自动生成口播稿</button>
@@ -88,11 +89,14 @@
         </div>
       </section>
       <section id="camera" class="pane" hidden>
-        <div class="pair"><label>小羽动作<select id="mix" aria-describedby="motionHint"></select></label><label>场景<select id="studio"><option value="studio">直播间</option><option value="source">原背景</option></select></label></div>
+        <input type="hidden" id="studio" value="studio">
+        <div class="row"><h3 id="sceneTitle">视频背景</h3><small id="sceneName" aria-live="polite"></small></div>
+        <div id="scenes" role="group" aria-labelledby="sceneTitle"></div>
+        <label for="mix">小羽动作</label><select id="mix" aria-describedby="motionHint"></select>
         <p id="motionHint" aria-live="polite"></p>
         <div class="pair" id="cameraModels">
           <label>运镜方式<select id="motion"></select></label>
-          <label id="lipControls">口型模型<select id="lip_quality" aria-describedby="lipHint"><option value="natural">自然联动 · 256</option><option value="light">轻量联动 · 192</option></select></label>
+          <label id="lipControls">口型模型<select id="lip_quality" aria-describedby="lipHint"><option value="auto">按镜头自动</option><option value="natural">自然联动 · 256</option><option value="light">轻量联动 · 192</option></select></label>
         </div>
         <p id="lipHint" aria-live="polite"></p>
         <div class="group"><h3>商品展示</h3>
@@ -130,7 +134,11 @@
 </main>
 <dialog id="review">
   <div class="row"><h2>是否采用这份草稿？</h2><button class="round close" aria-label="关闭"><i data-icon="close"></i></button></div>
-  <p id="copy"></p><div class="row right"><button class="quiet close">否，保留原稿</button><button class="primary" id="adopt">是，采用全文</button></div>
+  <div id="draftOptions" hidden>
+    <p id="draftTitle"></p>
+    <div class="seg" role="group" aria-label="选择介绍语" id="versions"></div>
+  </div>
+  <p id="copy" aria-live="polite"></p><div class="row right"><button class="quiet close">否，保留原稿</button><button class="primary" id="adopt">是，采用全文</button></div>
 </dialog>
 <dialog id="crop">
   <div class="row"><h2>框选商品</h2><button class="round close" aria-label="关闭"><i data-icon="close"></i></button></div>
@@ -140,7 +148,7 @@
 </dialog>
 <dialog id="templates">
   <div class="row"><h2>我的模板</h2><button class="round close" aria-label="关闭"><i data-icon="close"></i></button></div>
-  <p>保存口播稿、动作、配音和导出设置。商品图片与框选位置只用于本次创作。</p>
+  <p>保存口播稿、写稿风格、背景、动作、配音和导出设置。商品图片与框选位置只用于本次创作。</p>
   <div class="row"><input id="templateName" maxlength="48" placeholder="模板名称" aria-label="模板名称"><button id="templateSubmit" class="primary">保存当前</button></div>
   <div id="templateList"></div>
 </dialog>

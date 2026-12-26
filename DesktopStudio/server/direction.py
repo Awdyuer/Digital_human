@@ -321,9 +321,9 @@ def camera(take, time, phase, floor):
 
 
 @lru_cache(6)
-def soft_room(q, floor, flat):
+def soft_room(q, floor, flat, background='studio'):
     from compose import room
-    b = room(q, floor)
+    b = room(q, floor, background)
     # Lower the camera towards the tabletop for flat items, so they stay
     # entirely on wood instead of crossing the wall/table horizon.
     old = round((924 if floor else 795)*q)

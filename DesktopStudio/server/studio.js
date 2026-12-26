@@ -76,7 +76,9 @@ for(const b of el('tabs').children)b.onclick=()=>tab(b.dataset.tab)
 function config(p){
  const c={name:p.name.trim(),text:p.text.trim(),size:+p.size,category:p.category,emphasis:p.emphasis||'',auto:p.auto,subject:p.subject,crop:p.crop||null}
  for(const f of controls)c[f]=flags.includes(f)?el(f).checked:el(f).value
- c.studio=c.studio==='studio'
+ c.background=c.studio==='source'?'studio':c.studio
+ c.studio=c.studio!=='source'
+ c.draft_style=Math.max(0,el('style').selectedIndex)
  for(const f of ['speed','zh','en','tone'])c[f]=+c[f]
  return c
 }
@@ -105,11 +107,14 @@ function summaries(){
  el('adaptive').disabled=el('preset').value!=='high'
  const fast=el('preset').value==='fast'
  el('lipControls').hidden=fast
- const lip=fast?'720p 使用 144 快速口型。':el('lip_quality').value==='natural'?
-   '连续九帧训练，增强口腔细节。':'192 模型保留下半脸联动，适合批量生成。'
+ const lip=fast?'720p 使用 144 快速口型。':{
+   auto:'全身远景用 192，半身和近景用 256。',
+   natural:'人物镜头固定使用 256，增强口腔细节。',
+   light:'人物镜头固定使用 192，适合批量生成。'
+ }[el('lip_quality').value]
  const mode=el('preset').value==='high'&&el('adaptive').checked?
    '快速开合逐帧计算，平稳段允许补间。':'发声时逐帧计算口型。'
- el('lipHint').textContent=lip+mode+'眨眼和眼神适用于 A01–A04。'
+ el('lipHint').textContent=lip+'商品特写暂停口型计算。'+mode
  const mix=el('mix').value,hint=options?.mix_hints?.[mix]
  const single=options?.mix_groups?.['单个动作']?.includes(mix)
  el('motionHint').textContent=hint?hint+' 短于 6.6 秒只用一个动作。':
@@ -342,6 +347,29 @@ for(const f of own){
    showList()
  }
 }
+function selectScene(key){
+ if(!Object.hasOwn(options.backgrounds,key))key='studio'
+ el('studio').value=key
+ el('sceneName').textContent=options.backgrounds[key]
+ for(const b of el('scenes').children)b.setAttribute('aria-pressed',b.dataset.scene===key)
+}
+function addScenes(){
+ const short={studio:'经典',willow:'林影',glacier:'冰蓝',kitchen:'暖厨',apricot:'杏色',source:'原片'}
+ for(const [key,name] of Object.entries(options.backgrounds)){
+   const b=button('',()=>{
+     if(el('studio').value===key)return
+     const idx=Array.from(el('timeline').children).findIndex(c=>c.classList.contains('selected'))
+     selectScene(key)
+     if(!active||view==='movie')return
+     return display('preview',view==='preview'?Math.max(0,idx):0)
+   },'')
+   b.dataset.scene=key;b.title=name;b.setAttribute('aria-label',name)
+   const img=new Image();img.alt='';img.src='/api/backgrounds/'+key
+   b.append(img,node('span',short[key]||name),icon('check'))
+   el('scenes').append(b)
+ }
+ selectScene('studio')
+}
 for(const f of controls)el(f).oninput=()=>{
  summaries();dirty()
  if(f==='mix'&&active&&view!=='movie'){
@@ -393,11 +421,28 @@ async function draft(online){
  const p=product()
  if(!validTitle(p.name)){el('name').focus();throw Error('请先填写实际商品名称，例如红色运动鞋')}
  const rev=p.rev=(p.rev||0)+1
- const data=await api('draft',{online,name:p.name,points:p.points,group:p.group,style:el('style').selectedIndex})
+ const style=el('style').selectedIndex
+ const data=await api('draft',{online,name:p.name,points:p.points,group:p.group,style,choices:!online})
  if(p!==active||p.rev!==rev)return
- el('copy').textContent=data.text
+ const choices=data.choices||[data.text]
+ const tabs=el('versions')
+ tabs.replaceChildren()
+ el('draftOptions').hidden=choices.length<2
+ el('draftTitle').textContent=options.styles[style]+' · 选择一版，采用后仍可编辑'
+ let selected=0
+ function show(i){
+    selected=i
+    el('copy').textContent=choices[i]
+    Array.from(tabs.children).forEach((b,n)=>{
+      b.classList.toggle('selected',n===i)
+      b.setAttribute('aria-pressed',n===i)
+    })
+ }
+ choices.forEach((_,i)=>tabs.append(button('版本 '+(i+1),()=>show(i),'')))
+ const prior=choices.indexOf(p.text)
+ show((prior+1)%choices.length)
  el('adopt').onclick=()=>{
-    protectText(p);draftHint();initialDemo=null;p.text=data.text;p.duration=0;stopAudio();el('text').value=p.text
+    protectText(p);draftHint();initialDemo=null;p.text=choices[selected];p.duration=0;stopAudio();el('text').value=p.text
     el('text').setSelectionRange(0,0);el('text').scrollTop=0;showList();dirty();el('fields').scrollTop=0
     el('review').close()
  }
@@ -454,15 +499,16 @@ async function applyTemplate(row,copy){
  if(copy&&!await ask('用模板文案替换当前口播稿？','商品名称保持不变，请核对模板中的品名和卖点。','应用'))return
  for(const f of controls){
    if(flags.includes(f))el(f).checked=cfg[f]
-   else if(f==='studio')el(f).value=cfg[f]?'studio':'source'
-    else if(f==='lip_quality')el(f).value=cfg[f]||'natural'
+   else if(f==='studio')selectScene(cfg[f]===false?'source':cfg.background||'studio')
+   else if(f==='lip_quality')el(f).value=cfg[f]||'natural'
    else el(f).value=cfg[f]
  }
+ el('style').selectedIndex=cfg.draft_style??0
  p.size=cfg.size;p.category=cfg.category;p.auto=cfg.auto
  if(copy){protectText(p);p.text=cfg.text;p.emphasis=cfg.emphasis}
  for(const x of items)x.duration=0
  changeSubject(p);select(p);el('templates').close()
- notify('模板已应用。镜头、配音和导出设置对整批生效。')
+ notify('模板已应用。背景、镜头、配音和导出设置对整批生效。')
  await display('preview')
 }
 listen('manage',templates);listen('saveTemplate',templates)
@@ -514,10 +560,15 @@ function buildRows(rows){
        const {report}=await api('jobs/'+j.id)
        const m=report.mouth
        const face=m?.model&&Number.isInteger(m.linkedFrames)?
-         '口型 '+m.model.split('_').pop()+' · 面部联动 '+m.linkedFrames+' 帧 · 快速发音保护 '+m.protectedFrames+' 帧 · 补间 '+m.tweens+' 帧'+
+         '口型 '+(m.model==='mixed'?'按镜头切换':m.model.split('_').pop())+' · 面部联动 '+m.linkedFrames+' 帧 · 快速发音保护 '+m.protectedFrames+' 帧 · 补间 '+m.tweens+' 帧'+
          (m.oralFrames?' · 口腔细化 '+m.oralFrames+' 帧':''):''
        text.textContent=[report.isolation?.review?'存在相近主体或遮挡，建议核对成片。':'',face,
-        ...(report.timeline||[]).map(q=>q.start+' – '+q.end+' 秒　'+q.label+' · '+q.phrase)].filter(Boolean).join('\n')||'该任务无分镜记录'
+        options.backgrounds[report.background],
+        ...(report.timeline||[]).map((q,i)=>{
+          const s=m?.shots?.[i]
+          const kind=s?(s.model?' · 口型 '+s.model.split('_').pop():' · 暂停口型'):''
+          return q.start+' – '+q.end+' 秒　'+q.label+kind+' · '+q.phrase
+        })].filter(Boolean).join('\n')||'该任务无分镜记录'
        text.style.whiteSpace='pre-line'
      })}
      box.append(d);d.open=expanded.includes(j.id)
@@ -584,7 +635,7 @@ listen('confirmClean',async()=>{
 listen('go',async()=>{
  if(!items.length||lock)return
  const batch=items.map(p=>({file:p.file,settings:validate(config(p))}))
- if(batch.length>1&&!await ask('生成 '+batch.length+' 条视频？','每件商品使用自己的文案和图片，共用所选动作、配音与导出设置。','加入队列'))return
+ if(batch.length>1&&!await ask('生成 '+batch.length+' 条视频？','每件商品使用自己的文案和图片，共用所选背景、动作、配音与导出设置。','加入队列'))return
  lock=true;summaries()
  let sent=0
  try{
@@ -609,6 +660,8 @@ async function init(){
  }
  el('mix').value=options.default_mix
  options.styles.forEach(t=>el('style').add(new Option(t,t)))
+ el('styleCount').textContent=options.styles.length+' 种风格 · 每种 '+options.draft_variants+' 版'
+ addScenes()
  el('online').hidden=!options.deepseek
  for(const [k,name] of Object.entries(options.examples)){
    const b=button('',()=>example(k),'');b.title=name
