@@ -10,6 +10,7 @@ from engine import A, offsets, smooth
 ROLL, LEFT, RIGHT, CHIN, TRUST = range(42,47)
 # Displacements are in units of face span in the local axes, never screen px.
 SOURCE_JAW, SOURCE_SEAM, SOURCE_WIDTH = range(47,50)
+MESH=50
 NEUTRAL={0:232,1:34,2:238,3:212,4:239,5:239,
          11:51,12:118,13:238,14:0,15:107,16:99,17:113,18:0}
 
@@ -63,7 +64,11 @@ def track_for(action):
     manifest=A/'faces.json'
     records=json.loads(manifest.read_text('utf8')) if manifest.exists() else {}
     bias=seam_bias(records.get(str(action),{}).get('seam',[]))
-    return FaceTrack(raw,np.asarray(boxes,'f'),lip,7<=action<=10,bias,NEUTRAL.get(action))
+    track=FaceTrack(raw,np.asarray(boxes,'f'),lip,7<=action<=10,bias,NEUTRAL.get(action))
+    mesh=A/f'mesh{action}.npy'
+    if mesh.is_file():
+        track.attach_mesh(np.load(mesh,allow_pickle=False))
+    return track
 
 class FaceTrack:
     def __init__(self,raw,boxes,lip,closed,seam=0.,neutral=None):
@@ -144,6 +149,20 @@ class FaceTrack:
         ring=original[:,None,:]+lip[:,:40].reshape(-1,20,2)*span[:,None,None]
         self.frames=np.column_stack((size,centre,ring.reshape(240,40),lip[:,40],
                         original[:,1]+span*lip[:,41],roll,halves,jaw,trust,measured)).astype('f')
+
+    def attach_mesh(self,points):
+        """Keep measured pose and depth, filtering only local residual jitter."""
+        if points.shape!=(240,32,3) or not np.isfinite(points).all():
+            raise ValueError('无效的面部网格轨迹')
+        size=self.frames[:,0]
+        angle=self.frames[:,3+ROLL]
+        c,s=np.cos(angle)[:,None],np.sin(angle)[:,None]
+        xy=(points[:,:,:2]-self.frames[:,None,1:3])/size[:,None,None]
+        x,y=xy[:,:,0],xy[:,:,1]
+        z=(points[:,:,2]-points[:,20:21,2])/size[:,None]
+        grid=np.stack([x*c+y*s,y*c-x*s,z],axis=2)
+        self.mesh=np.stack([stabilize(col,.004) for col in grid.transpose(1,0,2)],axis=1)
+        self.frames=np.column_stack([self.frames,self.mesh.reshape(len(grid),-1)]).astype('f')
 
     def sample(self,k,z,box):
         row=self.frames[k]+(self.frames[k+1]-self.frames[k])*z

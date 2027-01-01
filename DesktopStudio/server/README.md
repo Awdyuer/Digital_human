@@ -1,8 +1,24 @@
-# 带货精灵 Server 1.9 分镜口型与离线创作
+# 带货精灵 Server 2.0 高贴合自然口型版
 
 适合一个工作室使用的离线商品视频服务。浏览器负责上传、核对和播放，服务器用 CPU 完成商品分割、中文和英文配音、口型、分镜、字幕与 MP4 编码。输出为竖屏 H.264 和 AAC。创作台默认选择 1080 × 1920、50 帧和 1.2 倍语速。原有 720p 25 帧和 1080p 25 帧仍可选。
 
-生产环境无需 PyTorch、GPU、模型下载或云端账号。默认端口为 8776，Server 1.8 可继续在 8775 运行。两个版本的任务和模板分别存放。任务报告的 mouth 字段包含模型、发音提示数和 CPU 执行提供程序。发音提示数只表示启用了多少个控制点。
+生产环境无需 PyTorch、GPU、模型下载或云端账号。默认端口为 8777，Server 1.9 可继续在 8776 运行。两个版本的任务和模板分别存放。任务报告的 mouth 字段包含模型、发音提示数和 CPU 执行提供程序。发音提示数只表示启用了多少个控制点。
+
+## 从已有运行包组装
+
+Git 仓库提供 2.0 的口型模型和网格。完整动作、配音、示例等基础资源仍需已有的 ServerV19 或 ServerV20 运行目录。请使用 Python 3.11 以上版本，在仓库根目录执行以下命令，将示例路径换成实际目录。
+
+```sh
+git lfs pull --include="DesktopStudio/server/fit20/*.onnx"
+cd DesktopStudio
+python assemble_portable.py /path/to/ServerV19
+cd ServerV20-build
+docker compose up -d --build
+```
+
+脚本核对动作、脸部轨迹、网格与两份模型的 SHA-256，生成独立的 ServerV20-build，保留原目录和任务。已有同名输出时请先移走。使用源码组装时必须重新构建镜像。默认访问 http://127.0.0.1:8777/ 。
+
+如需验证口型，在 DesktopStudio 下安装 `server/requirements.txt` 中的依赖并执行 `STUDIO_TEST_BUILD=ServerV20-build python -m unittest test_server20_fit test_server20.Studio20`。
 
 ## 场景动作组合
 
@@ -25,9 +41,21 @@
 
 「小件托掌」建议配约 7 至 10 秒的口播。在两个托掌镜头之间，系统会按左右手掌托稳的可用时间微调特写的切点和长度。口播较长或文案指定手势时，可能保留抬手或收手过程，商品会随手掌托稳而显示。
 
-## 自然面部联动
+## 2.0 口型与面部贴合
 
-在「镜头」选择口型模型。1080p 默认使用「按镜头自动」。每段人物镜头以首帧人脸在 1080 像素画宽上的投影尺寸为准，宽度不超过 192 像素时选 192，较大的脸选 256。同一段镜头锁定模型。切到商品特写后暂停人物口型推理，禁止从上一镜提前补算特写首帧。整段配音的语音特征按原时间线提取一次。也可手动选「自然联动 · 256」或「轻量联动 · 192」。720p 自动使用 144 模型。数字表示口型模型的输入输出裁片边长，与整幅成片分辨率不同。切换模型不会切换主播或改变商品。
+在「镜头」保留自动模式即可。要比较同一条视频，保持商品、动作、文案、语速和背景一致。任务与成片中展开分镜记录可看模型、选择原因和贴合帧数。静态构图使用底片预览，实际发音随成片生成。重点检查转头收圆唇、双唇刚接触和停顿后重新发声。
+
+1. 生成后重新测量外唇和内唇各 20 个点。用当前帧鼻底、人中、唇峰和两侧嘴角定位，允许左右嘴角沿各自的方向移动。下唇有单独的水平位移限制。
+2. 18 个动作各有 240 帧、每帧 32 点的面部轨迹。按眼轴、深度差和局部曲面估计远近侧的可见宽度，给上下唇分区映射，一次采样回到画面。采用弱透视近似，不能还原被遮挡的另一半脸。
+3. 同时保护底片和生成嘴唇的范围，覆盖说话旧素材的唇影。嘴唇外侧分层校正亮度、色差和皮肤纹理。停顿、跳帧和切镜分开处理，防抖只过滤局部修正量，保留头部移动和发音时序。
+4. 下颌、嘴角、两侧脸颊按开口大小和各自可见度联动。自动模式预读该镜头实际用到的转头轨迹，整段使用同一口型模型。人工选档优先。
+5. 256 模型用本机小羽多角度素材做连续 11 帧专项微调。训练在制作机完成，服务使用本地 ONNX 和预计算轨迹。详情见源码中的 server/training/README.md。
+6. 50 帧模式在快速闭口前，用内唇中间三处的实际距离校准开口幅度。遇到明显的收口信号，在同一镜头内预测下一帧的开口幅度，只调整当前帧的形变。跳过完整停顿和商品特写。contactChecks 记录预判次数，contactFrames 记录实际减小开口的帧数。
+7. 在 50 帧模式跟踪相邻两帧上唇附近的灰度纹理。程序用双向光流和唇峰坐标相互核对，扣除头部位移后，只修正少量横向偏差。幅度上限为脸宽的 0.6%，不改发音时序。遇到大幅转头逐渐减弱修正。停顿、切镜、检测失败或跳帧后重新开始。textureAdjustedFrames 统计修正量超过脸宽 0.05% 的帧数。
+
+任务的 mouth 报告提供 measuredFrames 生成后成功定位帧数、meshFrames 网格贴合帧数、stabilizedFrames 连续稳定帧数、fitFallbackFrames 回退帧数和 skinFrames 分层融合帧数。停顿保留原始闭嘴时无需重新测量。restMeshFrames 另记经典动作完整停顿时使用闭唇参考的帧数。数值是执行记录，无法直接代表贴合精度。字段 shots 中每个镜头有选档原因、推理次数和贴合帧数。
+
+在「镜头」选择口型模型。1080p 默认使用「按景别和姿态自动」。每段人物镜头以首帧人脸在 1080 像素画宽上的投影尺寸为准，宽度不超过 192 像素或转头风险达到 0.30 时选 192，其他近景选 256。转头风险取镜头内偏转信号绝对值的第 93 百分位，单位并非角度。同一段镜头锁定模型。切到商品特写后暂停人物口型推理，禁止从上一镜提前补算特写首帧。整段配音的语音特征按原时间线提取一次。也可手动选「高清贴合 · 256」或「轻量贴合 · 192」。720p 自动使用 144 模型。数字表示口型模型的输入输出裁片边长，与整幅成片分辨率不同。切换模型不会切换主播或改变商品。
 
 18 个动作共用浮点面部坐标。四条闭嘴底片 A01 至 A04 在完整停顿时保留原始画面。其余 14 条底片使用各自动作的闭唇参考，以鼻底和眼轴估计原有开口与下巴偏移，抵消旧台词后再驱动新发音。嘴角、脸颊和下颌按实际预测的唇缝、嘴宽、嘴角高度以及发音提示联动。人物蒙版不改变。侧脸会缩短远侧唇线并限制轮廓位移。剧烈侧转、原片遮挡和远景模糊仍可能出现误差。
 
@@ -39,21 +67,21 @@
 
 ## 从离线包启动
 
-在已安装 Docker Engine 和 Docker Compose v2 的 Linux x86_64 主机上解压发行包。进入新目录 ServerV19，保留 assets 和 examples 两个只读挂载目录，再执行下列命令。
+在已安装 Docker Engine 和 Docker Compose v2 的 Linux x86_64 主机上解压发行包。进入新目录 ServerV20，保留 assets 和 examples 两个只读挂载目录，再执行下列命令。
 
 ```sh
-docker load -i daihuo-studio-1.9.tar
+docker load -i daihuo-studio-2.0.tar
 docker compose up -d --no-build --pull never
 docker compose ps
 ```
 
-在这台机器打开 [创作台](http://127.0.0.1:8776/) 或 [API 文档](http://127.0.0.1:8776/docs)。远程使用时，可以在自己的电脑执行以下转发命令，再在本机访问同一地址。
+在这台机器打开 [创作台](http://127.0.0.1:8777/) 或 [API 文档](http://127.0.0.1:8777/docs)。远程使用时，可以在自己的电脑执行以下转发命令，再在本机访问同一地址。
 
 ```sh
-ssh -N -L 8776:127.0.0.1:8776 user@server
+ssh -N -L 8777:127.0.0.1:8777 user@server
 ```
 
-默认容器限额为 2 vCPU 和 4 GB 内存，单个工作进程顺序制作视频。建议至少留出 20 GB 磁盘，并按历史数量增加空间。生成速度取决于处理器、存储和所选动作。停止用 `docker compose down`，重启用上面的 up 命令。请保持项目名称稳定，保留存放任务、上传副本、视频及模板的 jobs 卷。不要用带 -v 参数的 down 命令清空卷。V1.8 的目录、端口 8775 和任务卷可以继续保留。不要让两个服务共用一个任务目录。
+默认容器限额为 2 vCPU 和 4 GB 内存，单个工作进程顺序制作视频。建议至少留出 20 GB 磁盘，并按历史数量增加空间。生成速度取决于处理器、存储和所选动作。停止用 `docker compose down`，重启用上面的 up 命令。请保持项目名称稳定，保留存放任务、上传副本、视频及模板的 jobs 卷。不要用带 -v 参数的 down 命令清空卷。V1.9 的目录、端口 8776 和任务卷可以继续保留。不要让两个服务共用一个任务目录。
 
 服务默认仅绑定主机回环地址。若在可信局域网供多人共用，可以在 compose.yaml 旁的 .env 设置 STUDIO_BIND 为服务器的局域网地址，并设置 STUDIO_PASSWORD 为独立随机密码，重新启动。使用用户名 studio。所有登录者共享同一份队列、成片和模板。STUDIO_PORT 可改端口。外网访问应另行配置受限访问和加密传输。请勿在分发包、文案模板或日志里保存密钥。
 
@@ -82,7 +110,7 @@ ssh -N -L 8776:127.0.0.1:8776 user@server
 ## API 快速示例
 
 ```sh
-curl -F 'image=@examples/shoe.png' -F 'settings={"name":"红色运动鞋","text":"看看这双红鞋。鞋带和鞋面是同色的，配牛仔裤很亮眼。","preset":"high","lip_quality":"auto","background":"willow","mix":"小羽新版组合","motion":"auto","delivery":"natural","emphasis":"同色","follow":true,"gaze":true,"adaptive":true}' http://127.0.0.1:8776/api/jobs
+curl -F 'image=@examples/shoe.png' -F 'settings={"name":"红色运动鞋","text":"看看这双红鞋。鞋带和鞋面是同色的，配牛仔裤很亮眼。","preset":"high","lip_quality":"auto","background":"willow","mix":"小羽新版组合","motion":"auto","delivery":"natural","emphasis":"同色","follow":true,"gaze":true,"adaptive":true}' http://127.0.0.1:8777/api/jobs
 ```
 
 用返回的 id 替换下面的 {id}。若启用访问密码，curl 加 `-u studio` 并按提示输入。未传 preset 时 API 沿用 fast。预览、抠图和提交任务均用 multipart 字段 image 与 settings。crop 传 0 至 1 的左、上、右、下坐标。subject 从 0 开始，对应本图候选。详细参数参见 /docs。
@@ -109,6 +137,6 @@ curl -F 'image=@examples/shoe.png' -F 'settings={"name":"红色运动鞋","text"
 
 ## 从项目源码组装
 
-已有部署包可直接启动。源码重建需要先按 server/training/README.md 准备 256 和 192 口型模型、口型测量、口腔细化以及 Kokoro 时长模型。在原始项目的 DesktopStudio 中运行 `python server/prepare.py`，脚本从 WindowsV031/app、桌面共享源码、review12/pack、FeatherPocket/V0626/assets 组装 ServerV19。更换人物素材后用 `python server/prepare.py --rebuild`，需要原有 A01 至 A04、眨眼素材及本机制作环境。制作环境还需 OpenCV、PyAV 和 MediaPipe Face Mesh。首次组装时由 server/build_faces.py 提取各动作的面部轨迹并写入 review17/tracks。正常组装会对照素材、缓存校验值，仅重建变化的轨迹。生成服务本身不依赖 MediaPipe。运行 `python test_server19.py` 进行回归。源码版从 Dockerfile 首次构建需要获取基础镜像和依赖。离线包采用预构建镜像，跳过上述组装过程。
+已有部署包可直接启动。源码重建需要先按 server/training/README.md 准备 256 和 192 口型模型、口型测量、口腔细化以及 Kokoro 时长模型。在原始项目的 DesktopStudio 中运行 `python server/prepare.py`，脚本从 WindowsV031/app、桌面共享源码、review12/pack、FeatherPocket/V0626/assets 组装 ServerV20。更换人物素材后用 `python server/prepare.py --rebuild`，需要原有 A01 至 A04、眨眼素材及本机制作环境。制作环境还需 OpenCV、PyAV 和 MediaPipe Face Mesh。首次组装时由 server/build_faces.py 提取各动作的面部轨迹并写入 review17/tracks。三维网格缓存保存在 review20/mesh。正常组装会对照素材、缓存校验值，仅重建变化的轨迹。生成服务本身不依赖 MediaPipe。运行 `python test_server20.py` 进行回归。源码版从 Dockerfile 首次构建需要获取基础镜像和依赖。离线包采用预构建镜像，跳过上述组装过程。
 
 Windows 的 start.cmd 仅供本开发环境验证，依赖电脑上相邻的 WindowsV031 和 .offline。它和容器版默认端口相同，请选择一个运行。

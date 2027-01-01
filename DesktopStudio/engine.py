@@ -8,7 +8,7 @@ import onnxruntime as ort
 from PIL import Image,ImageDraw,ImageFont,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-A=ROOT/'assets' if (ROOT/'assets').is_dir() else ROOT.parent/'FeatherPocket/V0626/assets'
+A=ROOT/'assets' if (ROOT/'assets').is_dir() else ROOT.parent/'FeatherPocket/V0625/assets'
 FF=ROOT/'ffmpeg.exe' if (ROOT/'ffmpeg.exe').exists() else next((ROOT/'gpu_deps/imageio_ffmpeg/binaries').glob('*.exe'), ROOT.parent/'.offline/bin/ffmpeg.exe')
 DEMO=ROOT/'shoe.png' if (ROOT/'shoe.png').exists() else ROOT.parent/'FeatherPocket/V0624/results/new/shoe.png'
 MIX={'经典棚拍':[0,3,2,1,5,4],'自然讲解':[9,14,12,7,18,16],'左右展示':[7,8,17,3,15,10],
@@ -138,6 +138,7 @@ def read_frame(stream,n):
 class Take:
     def __init__(self,a,room,length):
         self.a=a;self.room=room
+        self.length=length
         self.start=min([0,0,0,0,0,0,0,14,12,0,10,12,34,20,12,112,76,21,69][a]/25,max(0,9.9-length))
         if not room and a in (1,3) and length<2:
             self.start=min(9.9-length, (1.48 if a==1 else .88))

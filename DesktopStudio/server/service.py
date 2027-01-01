@@ -194,7 +194,7 @@ async def lifespan(app):
         with speaker.lock:speaker.close()
 
 
-app=FastAPI(title="带货精灵 CPU",version="1.9",lifespan=lifespan)
+app=FastAPI(title="带货精灵 CPU",version="2.0",lifespan=lifespan)
 
 @app.middleware("http")
 async def access(request:Request,call_next):
@@ -227,6 +227,7 @@ def scripts():
 @app.get("/api/options")
 def options():
     return dict(version=app.version,categories=CATEGORIES,mixes=list(MIX)+list(SINGLE),styles=STYLES,examples=EXAMPLES,
+                face_fit=dict(landmarks=40,vertices=32,provider='CPUExecutionProvider'),
                 draft_variants=VARIANTS,backgrounds={**BACKGROUNDS,'source':'原背景'},
                 mix_groups=mix_groups(),mix_hints={k:v.hint + (' 落地商品改用全身动作。' if v.floor else '')
                                                 for k,v in story.THEMES.items()},

@@ -108,13 +108,13 @@ function summaries(){
  const fast=el('preset').value==='fast'
  el('lipControls').hidden=fast
  const lip=fast?'720p 使用 144 快速口型。':{
-   auto:'全身远景用 192，半身和近景用 256。',
+   auto:'远景和大幅侧转用 192，其他近景用 256。每段镜头锁定一个模型。',
    natural:'人物镜头固定使用 256，增强口腔细节。',
    light:'人物镜头固定使用 192，适合批量生成。'
  }[el('lip_quality').value]
  const mode=el('preset').value==='high'&&el('adaptive').checked?
    '快速开合逐帧计算，平稳段允许补间。':'发声时逐帧计算口型。'
- el('lipHint').textContent=lip+'商品特写暂停口型计算。'+mode
+ el('lipHint').textContent=lip+'发声时自动校正唇峰和左右嘴角。商品特写暂停口型计算。'+mode
  const mix=el('mix').value,hint=options?.mix_hints?.[mix]
  const single=options?.mix_groups?.['单个动作']?.includes(mix)
  el('motionHint').textContent=hint?hint+' 短于 6.6 秒只用一个动作。':
@@ -561,13 +561,20 @@ function buildRows(rows){
        const m=report.mouth
        const face=m?.model&&Number.isInteger(m.linkedFrames)?
          '口型 '+(m.model==='mixed'?'按镜头切换':m.model.split('_').pop())+' · 面部联动 '+m.linkedFrames+' 帧 · 快速发音保护 '+m.protectedFrames+' 帧 · 补间 '+m.tweens+' 帧'+
-         (m.oralFrames?' · 口腔细化 '+m.oralFrames+' 帧':''):''
+          (m.oralFrames?' · 口腔细化 '+m.oralFrames+' 帧':'')+
+          (Number.isInteger(m.meshFrames)?' · 网格贴合 '+m.meshFrames+' 帧':'')+
+          (m.textureAdjustedFrames?' · 唇峰微调 '+m.textureAdjustedFrames+' 帧':'')+
+          (Number.isInteger(m.contactFrames)?' · 预判收口 '+m.contactFrames+' 帧':'')+
+          (m.restMeshFrames?' · 闭唇参考 '+m.restMeshFrames+' 帧':'')+
+          (m.fitFallbackFrames?' · 常规融合 '+m.fitFallbackFrames+' 帧':''):''
        text.textContent=[report.isolation?.review?'存在相近主体或遮挡，建议核对成片。':'',face,
         options.backgrounds[report.background],
         ...(report.timeline||[]).map((q,i)=>{
           const s=m?.shots?.[i]
-          const kind=s?(s.model?' · 口型 '+s.model.split('_').pop():' · 暂停口型'):''
-          return q.start+' – '+q.end+' 秒　'+q.label+kind+' · '+q.phrase
+          const why={wide:'远景',close:'近景',profile:'大幅侧转',manual:'手动选择',fast:'快速模式'}[s?.reason]
+          const kind=s?(s.model?' · 口型 '+s.model.split('_').pop()+(why?'（'+why+'）':''):' · 暂停口型'):''
+          const fit=s?.model&&Number.isInteger(s.meshFrames)?' · 贴合 '+s.meshFrames+' 帧':''
+          return q.start+' – '+q.end+' 秒　'+q.label+kind+fit+' · '+q.phrase
         })].filter(Boolean).join('\n')||'该任务无分镜记录'
        text.style.whiteSpace='pre-line'
      })}

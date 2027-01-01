@@ -7,6 +7,7 @@ from engine import A, smooth
 from articulation import SpeechFrames, detail
 from face_pose import track_for, ROLL, LEFT, RIGHT, TRUST, NEUTRAL, SOURCE_WIDTH
 from linkage import Motion
+from lip_fit import Fit,skin_mix,cover_shadow,observe,seal_uv
 
 # New neutral frames are picked from the same source as the driven lip contour.
 CLOSED = NEUTRAL.copy()
@@ -80,8 +81,12 @@ class LipBlend(SpeechFrames):
     def __init__(self, take):
         super().__init__(take)
         self.motion=Motion(take.a)
+        self.fit=Fit()
         self.state=None
         self.live_rest = 7 <= take.a <= 10
+        start=min(239,max(0,int(take.start*24)))
+        end=min(240,start+max(1,int(np.ceil(getattr(take,'length',10.)*24))))
+        self.pose_risk=float(np.percentile(abs(take.lip[start:end,40]),93))
         index = CLOSED[take.a]
         ref, (_,_,w,x,y) = take.get(index)
         self.pose = take.lip[index].astype("f")
@@ -101,6 +106,19 @@ class LipBlend(SpeechFrames):
         self.cue=np.zeros(6,dtype='f')
         self.opening=0.
         self.seam=0.
+        self.closed_input=None
+        self.closed_points=None
+        self.used_neutral_mesh=False
+
+    def projected_rest(self,p):
+        # Canonical is applied once when the decoder is chosen. A long
+        # pause only changes the receiving face, never the donor lips.
+        if self.closed_input is not self.input:
+            self.closed_points=observe(self.input)
+            self.closed_input=self.input
+        fit=Fit()
+        fit.update(0.,p,self.closed_points,self.state,np.zeros(6,'f'),False,0.)
+        return fit if fit.active else None
 
     def reference(self, src, frontal, p, risk):
         # Preserve the actual take's skin and expression on open-mouth frames.
@@ -140,6 +158,7 @@ class LipBlend(SpeechFrames):
         return cv.addWeighted(src, 1-risk, neutral, risk, 0)
 
     def blend(self, roi, px, py, p, risk, out, rest):
+        self.used_neutral_mesh=False
         # The replacement takes are already closed. Preserve the original
         # expression and fine lip texture through a pause, even during a turn.
         if self.live_rest and out is None:
@@ -182,6 +201,19 @@ class LipBlend(SpeechFrames):
         if tracked:
             center,sides=profile_projection(yaw,center,sides)
         dx = xx-center
+        closed_fit=None
+        if not self.live_rest and rest>.18 and self.state is not None:
+            closed_fit=self.projected_rest(p)
+        if closed_fit is not None and (out is None or rest>.98):
+            self.used_neutral_mesh=out is None
+            out=None
+            rest=1.
+        fit=closed_fit if out is None else self.fit
+        fitted=fit is not None and fit.active
+        if fitted:
+            center=fit.dst[1,0]
+            dx=xx-center
+            sides=np.clip([center-fit.dst[0,0],fit.dst[2,0]-center],.07,.29)
         bilabial,rounded,wide,fricative,spread,hiss=self.cue
         strength=(1-.72*turn)*(1-rest)
         seal=rest
@@ -189,10 +221,15 @@ class LipBlend(SpeechFrames):
             scale = out.shape[0]/144
             adjust=1. if tracked else max(float(risk),float(turn))
             # A smooth centre line avoids a hard kink across the front teeth.
-            join=smooth(.5+dx/.097)
-            factor=(sides[0]*(1-join)+sides[1]*join)/.192
-            u = 71.5+152*(xx-adjust*center)/(1+adjust*(factor-1))
-            v = 48.7+152*(yy-adjust*slope*dx)
+            if fitted:
+                a,b=fit.map(xx,yy)
+                u=71.5+152*a
+                v=48.7+152*b
+            else:
+                join=smooth(.5+dx/.097)
+                factor=(sides[0]*(1-join)+sides[1]*join)/.192
+                u = 71.5+152*(xx-adjust*center)/(1+adjust*(factor-1))
+                v = 48.7+152*(yy-adjust*slope*dx)
             if extreme:
                 v += 152*extreme*.38*(yy-slope*dx-.012)*smooth((np.sign(yaw)*dx+.012)/.13)
             dy=yy-slope*dx
@@ -210,14 +247,18 @@ class LipBlend(SpeechFrames):
                 # Subtract the excess only once. Conserve the contour and
                 # central axis of the actual vowel on both sides of the seam.
                 contact=bilabial*smooth((.045-state.gap)/.025)
-                v+=lane*(76.*state.squeeze)*np.tanh(dy/(.019-.010*contact))
-                edge=smooth((abs(dx)-.081)/.101)*smooth((.29-abs(dx))/.086)
-                edge*=smooth(1.-((dy+.024)/.129)**2)
-                u-=152.*.0095*state.corner*np.sign(dx)*edge
-                v+=152.*.009*state.corner*edge
+                softness=max(.012,.019+min(0.,state.squeeze)*.5) if state.squeeze<0 else .019-.010*contact
+                v+=lane*(76.*state.squeeze)*np.tanh(dy/softness)
+                if not fitted:
+                    edge=smooth((abs(dx)-.081)/.101)*smooth((.29-abs(dx))/.086)
+                    edge*=smooth(1.-((dy+.024)/.129)**2)
+                    u-=152.*.0095*state.corner*np.sign(dx)*edge
+                    v+=152.*.009*state.corner*edge
             # Shrink the cavity before restoring the original closed lips.
             # A smooth asymmetric warp leaves the corners and philtrum intact.
-            if seal>.002:
+            if fitted and seal>.002:
+                v=seal_uv(u,v,fit.points,seal)
+            elif seal>.002:
                 cover=(.77*seal+.23*smooth(seal))
                 offset=(5.15*self.opening+.53)*np.tanh(dy/.010)+self.seam
                 v+=lane*cover*offset
@@ -225,11 +266,28 @@ class LipBlend(SpeechFrames):
                 u=u+lane*strength*dx*152*(.063*rounded-.027*spread)
                 v+=lane*strength*(np.tanh(dy/.025)*(.56*hiss-.78*wide-.29*rounded)
                                   +1.12*fricative*smooth((dy+.009)/.034))
-            pred = cv.remap(out, np.broadcast_to((u+.5)*scale-.5, roi.shape[:2]).astype("f"),
-                            ((v+.5)*scale-.5).astype("f"), cv.INTER_LINEAR, borderMode=cv.BORDER_REPLICATE)
-            occlude(pred,dx,dy,max(seal,1.65*state.pressure) if state else seal,fricative*strength)
+            sample_x=np.broadcast_to((u+.5)*scale-.5, roi.shape[:2]).astype("f")
+            sample_y=((v+.5)*scale-.5).astype("f")
+            pred=cv.remap(out,sample_x,sample_y,cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE)
+            cover=smooth((seal-.39)/.53) if fitted else seal
+            occlude(pred,dx,dy,max(cover,1.65*state.pressure) if state else cover,fricative*strength)
+        # The oral cavity must narrow before skin or teeth are crossfaded.
+        # Otherwise an almost unmodified row of teeth turns translucent.
+        join=smooth((rest-.56)/.42) if fitted else smooth((rest-.18)/.82)
         if self.live_rest and rest > 0:
-            pred += (roi-pred)*smooth((rest-.18)/.82)
+            pred += (roi-pred)*join
+        elif closed_fit is not None:
+            a,b=closed_fit.map(xx,yy)
+            zoom=len(self.input)/144.
+            ru=((72.+152.*a)*zoom-.5).astype('f')
+            rv=((49.2+152.*b)*zoom-.5).astype('f')
+            closed=cv.remap(self.input,ru,rv,cv.INTER_LINEAR,borderMode=cv.BORDER_REPLICATE).astype('f')
+            if out is None:
+                pred=closed
+                out=self.input
+                scale,sample_x,sample_y=zoom,ru,rv
+            else:
+                pred+=(closed-pred)*join
         elif rest > 0:
             origin_x, origin_y, span = self.origin
             ref = self.pose
@@ -253,11 +311,32 @@ class LipBlend(SpeechFrames):
         lane = (abs(yy-slope*dx) < .152) & (dx > -sides[0]-.018) & (dx < sides[1]+.018)
         pigment = (pred[:,:,2]-pred[:,:,1] > 44) & lane
         oval = (dx/np.where(dx<0,*sides))**2+((yy-.014-slope*dx)/(.104-.036*rest))**2
-        mask[pigment | (oval<1)] = 255
-        r = max(2, round(.033*w))
-        core = cv.dilate(mask, cv.getStructuringElement(cv.MORPH_ELLIPSE,(2*r+1,2*r+1)))
-        alpha = cv.GaussianBlur(core.astype("f"), (0,0), max(1,.017*w))/255
-        alpha *= smooth((yy-min(p[41]+.01,p[11]-.045))/.041)
+        if fitted:
+            native=mask>0
+            # Send the observed mouth through the very same UVs as the
+            # rendered pixels, including the bilabial and rounding warps.
+            contour=np.zeros(out.shape[:2],'uint8')
+            lip=(fit.points[:20]*152.+[72.,49.2])*scale-.5
+            cv.fillPoly(contour,[np.rint(lip*16).astype('i')],255,shift=4)
+            driven=cv.remap(contour,sample_x,sample_y,cv.INTER_LINEAR)>64
+            if not self.live_rest:
+                native=cover_shadow(native,driven,w)
+                mask[native]=255
+            mask[driven | (pigment & (oval<1.35))]=255
+            # A narrow vowel can expose a much wider recorded smile. Cover
+            # those corners fully before tapering into neighbouring skin.
+            origin=cv.distanceTransform((~native).astype('uint8'),cv.DIST_L2,3)
+            outside=cv.distanceTransform((mask==0).astype('uint8'),cv.DIST_L2,3)
+            cushion=.016+.017*smooth((abs(xx)-.122)/.066)
+            alpha=np.maximum(smooth((cushion+.034-origin/w)/.034),
+                             smooth((.040-outside/w)/.035))
+            alpha*=smooth((yy-fit.nose_y+self.state.shift-.008)/.037)
+        else:
+            mask[pigment | (oval<1)]=255
+            r=max(2,round(.033*w))
+            core = cv.dilate(mask, cv.getStructuringElement(cv.MORPH_ELLIPSE,(2*r+1,2*r+1)))
+            alpha = cv.GaussianBlur(core.astype("f"), (0,0), max(1,.017*w))/255
+            alpha *= smooth((yy-min(p[41]+.01,p[11]-.045))/.041)
         alpha *= smooth(np.minimum(dx+max(widths[0],sides[0])+.088,
                                   max(widths[1],sides[1])-dx+.088)/.046)
 
@@ -274,6 +353,23 @@ class LipBlend(SpeechFrames):
         self.correction += .42*(values-self.correction)
         weight = smooth(.5+dx/.49).astype("f")[:,:,None]
         correction = self.correction[0]*(1-weight)+self.correction[1]*weight
+        if fitted:
+            # Correct the rim without shifting enamel and lip colour by
+            # the full skin balance. Avoid a visible tint change at release.
+            tint=.49+.51*smooth((oval-.59)/.63)
+            pred+=correction*tint[:,:,None]*(1.-rest)
+            detail(pred,oval,turn,rest)
+            far=None
+            if extreme>.004:
+                # The profile donor in classic takes is sharper than the
+                # turned, motion-softened source. Match its optical edge.
+                far=extreme*smooth((np.sign(yaw)*dx+.048)/.092)
+                if not self.live_rest:
+                    far*=smooth((.136-abs(yy-.002))/.057)
+                    sigma=max(.7,.0051*w)
+                    pred+=.74*extreme*(cv.GaussianBlur(pred,(0,0),sigma)-pred)
+            roi[:]=skin_mix(roi,pred,driven,native,alpha,w,far)
+            return
         pred += correction*(.55+.45*smooth((oval-.68)/.72).astype("f")[:,:,None])
         # The lip outline can undershoot the real smile corners by a few
         # pixels. Do not reintroduce that crease through the detail layer.

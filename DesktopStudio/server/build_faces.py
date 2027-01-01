@@ -109,6 +109,78 @@ def build(assets,force=False):
         print(f'face {a}: {found}/240',flush=True)
     return CACHE
 
+# The pose used at runtime must come from the exact JPEG being drawn. A
+# slightly different camera crop can move the two peaks by several pixels.
+MESH_IDS=[61,185,40,39,37,0,267,269,270,409,291,375,321,405,314,17,84,181,91,146,
+          2,164,98,327,13,14,152,205,425,1,33,263]
+MESH_CACHE=ROOT/'review20'/'mesh'
+
+
+def repair_mesh(raw):
+    ok=np.flatnonzero(np.isfinite(raw).all(axis=(1,2)))
+    if len(ok)<230 or max(np.diff(np.r_[-1,ok,len(raw)]))>5:
+        raise ValueError(f'Insufficient mesh coverage {len(ok)}/{len(raw)}')
+    fixed=raw.copy()
+    for col in fixed.reshape(len(raw),-1).T:
+        col[:]=np.interp(np.arange(len(raw)),ok,col[ok])
+    return fixed
+
+
+def mesh_track(path,track):
+    import cv2 as cv
+    import mediapipe as mp
+    points=np.full((240,len(MESH_IDS),3),np.nan,'f')
+    with mp.solutions.face_mesh.FaceMesh(static_image_mode=True,refine_landmarks=True,
+                                         min_detection_confidence=.4) as detector:
+        for i,(jpg,w,x,y) in enumerate(read_frames(path)):
+            im=cv.imdecode(np.frombuffer(jpg,'uint8'),cv.IMREAD_COLOR)
+            for ratio in (1.63,2.32):
+                side=min(720,int(round(w*ratio)))
+                l=int(np.clip(x-side//2,0,720-side))
+                t=int(np.clip(y-.645*side,0,1260-side))
+                result=detector.process(cv.cvtColor(im[t:t+side,l:l+side],cv.COLOR_BGR2RGB))
+                if not result.multi_face_landmarks:continue
+                lm=result.multi_face_landmarks[0].landmark
+                xyz=np.float32([(lm[j].x*side+l,lm[j].y*side+t,lm[j].z*side) for j in MESH_IDS])
+                # Reject wrong faces before filling a short gap in time.
+                if np.linalg.norm(xyz[20,:2]-track[i,2])>.055*w:continue
+                if not .17*w<xyz[10,0]-xyz[0,0]<.56*w:continue
+                points[i]=xyz
+                break
+    n=int(np.isfinite(points).all((1,2)).sum())
+    return repair_mesh(points),n
+
+
+def meshes(assets,force=False):
+    import sys
+    import cv2 as cv
+    from concurrent.futures import ThreadPoolExecutor
+    sys.path.insert(0,str(ROOT.parent/'.offline/reviewmp'))
+    cv.setNumThreads(1)
+    MESH_CACHE.mkdir(parents=True,exist_ok=True)
+    index=MESH_CACHE/'meshes.json'
+    entries=json.loads(index.read_bytes()) if index.exists() else {}
+    def one(a):
+        source=assets/f'action{a}.bin'
+        track=assets/f'face{a}.npy'
+        key='refined-xyz-1:'+digest(source)+':'+digest(track)
+        path=MESH_CACHE/f'mesh{a}.npy'
+        old=entries.get(str(a),{})
+        if not force and old.get('source')==key and path.is_file() and old.get('hash')==digest(path):
+            return str(a),old
+        points,found=mesh_track(source,np.load(track,allow_pickle=False))
+        temp=path.with_suffix('.new.npy')
+        np.save(temp,points)
+        os.replace(temp,path)
+        print(f'3D mesh {a}: {found}/240',flush=True)
+        return str(a),dict(source=key,hash=digest(path),detected=found,ids=MESH_IDS)
+    with ThreadPoolExecutor(3) as pool:
+        records=dict(pool.map(one,ACTIONS))
+    index.write_text(json.dumps(records,indent=2),'utf8')
+    return MESH_CACHE
+
+
 if __name__=='__main__':
     import sys
-    build(Path(sys.argv[1])/'assets')
+    if '--mesh' in sys.argv:meshes(Path(sys.argv[1])/'assets')
+    else:build(Path(sys.argv[1])/'assets')

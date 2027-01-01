@@ -9,6 +9,7 @@ from lips import tilt
 from face_pose import canonical, ROLL, CHIN, TRUST, SOURCE_WIDTH
 from articulation import protection, acoustic_curve
 from linkage import articulate, readout, oral_detail
+from lip_fit import observe, measured_shape
 
 def model_size(cfg, face_width_1080=None):
     if not cfg.get('detail',True):return 144
@@ -17,6 +18,27 @@ def model_size(cfg, face_width_1080=None):
     # Use the output framing, since a full-length take may be strongly zoomed.
     wide=face_width_1080 is not None and face_width_1080<=192
     return 192 if quality=='light' or (quality=='auto' and wide) else 256
+
+
+def shot_policy(cfg,face_width_1080,pose_risk):
+    """Pick once from the actual source interval, never flicker mid-syllable."""
+    n=model_size(cfg,face_width_1080)
+    if n==144:return n,'fast'
+    if cfg.get('lip_quality','auto')!='auto':return n,'manual'
+    if n==192:return n,'wide'
+    if pose_risk>=.30:return 192,'profile'
+    return 256,'close'
+
+
+def contact_soon(index,end,cues,level,rest):
+    """Bound the 50 Hz preview by both the source timeline and shot end."""
+    start=index*2
+    stop=min(start+16,len(level),len(cues),len(rest),end*2)
+    if stop<start+5 or np.max(rest[start:start+3])>.025:return False
+    future=slice(start+3,stop)
+    return (np.max(cues[future,0])>.6 or
+            (level[start]>.7 and level[start+2]<=level[start]+.04
+             and np.min(level[future])<.14))
 
 
 @lru_cache(3)
@@ -90,7 +112,10 @@ class NaturalMouth:
         self.level=cv.GaussianBlur(np.clip(power/max(.006,np.percentile(power,89)),0,1)[:,None],
                                    (1,17),3.1,borderType=cv.BORDER_REPLICATE).ravel()
         self.report=cfg['_mouth']={'model':f'feathertalk_{self.size}','phoneticCues':count,
-                       'trackedFrames':0,'fallbackFrames':0,'follow':'face-1.8',
+                       'trackedFrames':0,'fallbackFrames':0,'follow':'face-2.0',
+                       'measuredFrames':0,'meshFrames':0,'stabilizedFrames':0,
+                       'fitFallbackFrames':0,'skinFrames':0,'restMeshFrames':0,
+                       'contactChecks':0,'contactFrames':0,'textureAdjustedFrames':0,
                        'linkedFrames':0,'neutralizedFrames':0,'protectedFrames':0,
                        'inferences':0,'tweens':0,'limitedFrames':0,'oralFrames':0,
                        'timing':'kokoro' if count else 'audio','provider':encoder.get_providers()[0],
@@ -102,7 +127,8 @@ class NaturalMouth:
         return visual(self.size)
     def mark_shot(self,start,end,action):
         if self.shot is None or self.shot['start']!=start:
-            self.shot=dict(start=start,end=end,action=action,model=None,frames=0,inferences=0)
+            self.shot=dict(start=start,end=end,action=action,model=None,frames=0,inferences=0,
+                           meshFrames=0,reason='insert' if action==6 else None)
             self.report['shots'].append(self.shot)
             if action==6:
                 # No predictor, jaw motion, or temporal state on a product cut.
@@ -112,12 +138,14 @@ class NaturalMouth:
     def select_shot(self,face_width_1080):
         # Lock the choice at the cut. Zoom, nods and small tracking fluctuations
         # must never change the resolution of a decoder's interpolation history.
-        size=model_size(self.cfg,face_width_1080)
+        pose=getattr(self.blender,'pose_risk',0.)
+        size,reason=shot_policy(self.cfg,face_width_1080,pose)
         if size!=self.size:
             self.size=size
             self.ref=self.crop(self.frontal)
         model=f'feathertalk_{self.size}'
-        self.shot.update(model=model,faceWidth1080=round(float(face_width_1080),1))
+        self.shot.update(model=model,faceWidth1080=round(float(face_width_1080),1),
+                         poseRisk=round(float(pose),4),reason=reason)
         self.report['model']=('mixed' if any(s['model'] not in (None,model)
                                              for s in self.report['shots']) else model)
     def crop(self,img):
@@ -134,25 +162,58 @@ class NaturalMouth:
         k=min(len(self.feat)-40,max(0,round(t*50)))
         out=self.net.run(None,{'input':data,'audio':self.feat[k:k+40][None].astype('f',copy=False)})[0]
         return out[0].transpose(1,2,0)*255.
-    def linked(self,frame,roi,x,y,span,mx,my,p,t,risk,out,rest):
+    def linked(self,frame,roi,x,y,span,mx,my,p,t,risk,out,rest,current=None):
         blend=self.blender
         shape=readout(out) if out is not None else (0.,.38,-.03)
+        reduction=0.
+        i=round(t*50)
+        end=round(self.shot['end']*50) if self.shot is not None else 0
+        approaching=(current is not None and self.cfg.get('fps',50)==50
+                     and contact_soon(i,end,self.cues,self.level,self.rest))
+        enhanced=oral_detail(out,shape[0]*(1.-rest),rest,float(p[40]))
+        if enhanced is not out:self.report['oralFrames']+=1
+        measured=observe(enhanced)
+        shape=measured_shape(shape,measured,approaching or blend.cue[0]>.15)
+        if approaching and shape[0]>.041:
+            # If the adjacent key is already available reuse it. Otherwise
+            # estimate only the opening, never substitute its image/pose.
+            if blend.ahead is not None and blend.ahead[0]==i+1:
+                ahead=blend.ahead[1]
+            else:
+                ahead=self.infer(current,(i+1)/50)
+                self.report['inferences']+=1
+                self.shot['inferences']+=1
+            self.report['contactChecks']=self.report.get('contactChecks',0)+1
+            falling=shape[0]-measured_shape(readout(ahead),observe(ahead),True)[0]
+            reduction=min(.023,.42*max(0.,falling-.012))*float(smooth((falling-.016)/.018))
+            if reduction>.001:self.report['contactFrames']=self.report.get('contactFrames',0)+1
         before=blend.motion.limited
-        state=blend.motion.advance(t,shape,blend.cue,rest,span,float(p[40]))
+        state=blend.motion.advance(t,shape,blend.cue,rest,span,float(p[40]),reduction)
         self.report['limitedFrames']+=blend.motion.limited-before
         self.report['linkedFrames']+=1
         if not blend.live_rest:self.report['neutralizedFrames']+=1
         blend.state=state
-        q=articulate(frame,mx,my,span,p,state)
+        texture=out if self.cfg.get('fps',50)==50 else None
+        blend.fit.update(t,p,measured,state,blend.cue,blend.live_rest,rest,texture)
+        if abs(blend.fit.correction)>.0005:
+            self.report['textureAdjustedFrames']=self.report.get('textureAdjustedFrames',0)+1
+        if measured is not None:self.report['measuredFrames']+=1
+        if blend.fit.active:
+            self.report['meshFrames']+=1
+            if self.shot is not None:self.shot['meshFrames']+=1
+            self.report['skinFrames']+=1
+            self.report['stabilizedFrames']+=int(blend.fit.stabilized)
+        elif out is not None:self.report['fitFallbackFrames']+=1
+        q=articulate(frame,mx,my,span,p,state,blend.fit.muscle)
         shift=state.shift*float(p[TRUST])
         sx,sy=-float(np.sin(p[ROLL]))*shift,float(np.cos(p[ROLL]))*shift
         if shift:
             q=q.copy()
             q[:40].reshape(-1,2)[:]-=[sx,sy]
             q[41]-=sy
-        enhanced=oral_detail(out,state.gap,rest,float(p[40]))
-        if enhanced is not out:self.report['oralFrames']+=1
         blend.blend(roi,mx-x+sx*span,my-y+sy*span,q,risk,enhanced,rest)
+        if blend.used_neutral_mesh:
+            self.report['restMeshFrames']=self.report.get('restMeshFrames',0)+1
     def draw(self,b,geo,p,t):
         _,_,span,mx,my=geo
         w=min(round(span),*b.shape[:2])
@@ -204,7 +265,7 @@ class NaturalMouth:
         self.report['tweens']+=blend.tweens-tweens
         self.report['protectedFrames']+=blend.protected-protected
         if linked:
-            return self.linked(b,roi,x,y,span,mx,my,p,t,risk,out,rest)
+            return self.linked(b,roi,x,y,span,mx,my,p,t,risk,out,rest,current)
         blend.blend(roi,mx-x,my-y,p,risk,out,rest)
         # Drive the chin from the emitted mouth, local stress and vowel.
         # Smooth the jaw alone. A lip seal should stay crisp on a short /p/.

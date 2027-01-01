@@ -1,4 +1,31 @@
-# 小羽 Server 1.8 训练与复核
+# 小羽 Server 2.0 训练与复核
+
+## V2.0 多角度口型与面部贴合
+
+服务端只使用 ONNX Runtime CPU。下面的命令供有原始视频、制作资产和本机训练环境的开发机复现。先准备下文 V1.8 的对齐帧、语音特征、256 权重、测量器和口腔细化模型，保留原始 V1.6 的 192 权重和时长模型。无需先发布 V1.8 服务。工作目录为 DesktopStudio。
+
+```powershell
+python -B server/training/geometry20.py
+..\.offline\venv\Scripts\python.exe -B server/training/detector20.py
+..\.offline\venv\Scripts\python.exe -B server/training/train20.py
+..\.offline\venv\Scripts\python.exe -B server/training/train20.py --refine
+python -B server/prepare.py
+python -B server/training/test_geometry20.py
+python -B server/training/test_mesh20.py
+python -B server/training/test_detector20.py
+python -B server/training/test_angles20.py
+..\.offline\venv\Scripts\python.exe -B server/training/test_contact20.py
+python -B test_server20.py
+```
+
+- 标注坐标以原版眼轴、嘴缝中心和脸宽为准。用精细关键点作标签，按原片分组，禁止跨镜头取连续帧。每个连续窗口长 11 帧，参考脸取自同一素材中不相邻的其他时刻。M02、M14 用于验证，M04、M17 用于测试。划分沿用原有项目，本次没有新拍素材。
+- detector20 训练一个输入为 112 × 64 的局部估计器，用生成结果上的 40 个点计算唇峰、内唇和两侧嘴角。部署文件为 lip_points.onnx。它也用于损失和离线测量，因此还需对最终视频用独立全脸检测复核。
+- train20 从原 256 检查点继续训练。冻结语音编码、初始视觉特征及批归一化统计量，左右镜像时交换嘴角标签。平衡侧转与正脸样本，比较区域像素、梯度、牙齿、连续帧速度和加速度、口型几何误差。训练期使用连续帧约束，服务端不运行 11 帧网络。
+- 主训练和短时校准分别保存在 review20/training 和其 calibration 子目录。--refine 使用另外四个起始相位，更重视开口和运动误差，沿用主训练的验证评分。geometry20.accept_calibration 同时限制两组唇峰、嘴角、开口和关键点速度的退化。每次只依据验证集选轮次，选完再跑测试集。测试集已重复用于版本比较，不能当作新用户盲测。
+- 可选的内唇实验用 `..\.offline\venv\Scripts\python.exe -B server/training/train20.py --contact`。从 calibration 中选定的权重继续训练，计算三处内唇间距、它们的逐帧变化及闭口附近的误差。单独存放在 contact 子目录。geometry20.accept_contact 同时检查正面、侧转、原有开口估算和内唇距离。验证未通过时不导出权重，继续使用前次已验证的模型。
+- 内唇实验将 11 帧分为 6 帧和 5 帧两次解码，再合并计算整段速度、加速度和损失。每轮结束后，模型、优化器、采样器和随机数状态一并写入 contact/resume.pth。需要恢复同一次实验时在 --contact 后追加 --resume，必须沿用相同的训练素材和上游模型。
+- 只重导出可追加 --export-only。组装时校验模型摘要及校准的上游检查点。若重新训练，由新建的空输出目录开始或归档原有 calibration，避免混入过期校准。跳过校准且无校准记录时使用主训练结果。--geometry-only 仅供消融实验，将新几何流程和旧 256 权重组装在 review20/geometry-only。
+- 正式目录 ServerV20，预计算网格放在 review20/mesh，重新提取用 python -B server/prepare.py --rebuild。每条动作 240 帧，每帧 32 个带相对深度的点。先验证轨迹和形状，再用相同音轨、动作和画幅复测成片。测量表中几何误差按脸宽 220 像素归一化，像素亮度误差按 255 归一化。
 
 ## V1.8 训练与部署
 

@@ -1,4 +1,4 @@
-"""V1.8. Drive the recorded lower face from the mouth that will actually be shown."""
+"""Drive the recorded lower face from the mouth that will actually be shown."""
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -71,7 +71,7 @@ class Motion:
         self.last=None
         self.limited=0
 
-    def advance(self,t,shape,cue,rest,span,yaw):
+    def advance(self,t,shape,cue,rest,span,yaw,reduction=0.):
         gap,width,corner_y=map(float,shape)
         seal,rounding,wide,fricative,spread,hiss=map(float,cue)
         dt=0. if self.last is None else t-self.last
@@ -85,13 +85,24 @@ class Motion:
         falling=0. if fresh else max(0.,self.raw-gap)/step
         pressure=.24*active*seal*float(smooth((gap-.014)/.048))*(1.-.89*float(smooth(falling/.022)))
         target=min(limit,gap*(1.-pressure))
+        velocity=0. if fresh else (gap-self.raw)/step
         if not fresh:
             # Resist isolated leaps in either direction without holding an
             # actually closed mouth open. The same constants work at 25 Hz.
             d=target-self.aperture
             gain=1.-(.27 if d>=0 else .155)**step
-            target=self.aperture+float(np.clip(gain*d,-.044*step,.033*step))
-            target=min(limit,target,gap+.006)
+            # Reject tiny reversals in a sustained vowel. Never add a
+            # frame of latency to an onset, contact or rapid release.
+            if velocity*self.velocity<0. and gap>.027 and rest<.06 and seal<.12:
+                flutter=1.-float(smooth((max(abs(velocity),abs(self.velocity))-.009)/.011))
+                gain+=flutter*(1.-.54**step-gain)
+            # A sudden collapse can remove an entire row of teeth in
+            # 20 ms. Bound just the penultimate step while a real opening
+            # exists. Never paint a gap onto a closed or occluded frame.
+            braking=float(smooth((falling-.030)/.018))*float(smooth((gap-.012)/.01))
+            braking*=1.-max(seal,rest)
+            target=self.aperture+float(np.clip(gain*d,(-.044+.005*braking)*step,.033*step))
+            target=min(limit,target,gap+.006+.009*braking)
             if gap<.012:target=gap
         # At a /b/, /p/ or /m/ contact the decoder sometimes leaves a thin
         # black slit. Bridge only this last few pixels. Leave fully closed
@@ -99,10 +110,13 @@ class Motion:
         contact=active*seal*float(smooth((gap-.011)/.009))*float(smooth((.048-gap)/.022))
         contact*=1.-float(smooth((falling-.015)/.008))
         target+=contact*min(0.,gap-.010-target)
+        if reduction>.0:
+            target-=min(max(0.,target-.026),reduction)
         if gap>limit+.001 or gap-target>.012:self.limited+=1
         self.aperture=target
         self.raw=gap
-        squeeze=np.clip(gap-target,-.005,.082)
+        self.velocity=velocity if rest<.998 else 0.
+        squeeze=np.clip(gap-target,-.015,.082)
         # The decoder is trained around the middle of the opening. The
         # upper lip moves far less than the lower one during a broad vowel.
         audible=1.-float(smooth((rest-.06)/.94))
@@ -128,7 +142,7 @@ class Motion:
         return State(gap,self.jaw,self.center,self.corner,float(squeeze),pressure,width)
 
 
-def articulate(img,x,y,span,p,state):
+def articulate(img,x,y,span,p,state,muscle=None):
     """One inverse warp for the native jaw, cheek folds and chin/neck edge.
 
     Return the source lip ring in the new coordinate frame so the union matte
@@ -173,6 +187,23 @@ def articulate(img,x,y,span,p,state):
         dv=drop*jaw*throat+slide*(1.-jaw)*lips*smooth((.414-h)/.22)
         dv+=fold*(.10*drop-.010*corner)
         du=fold*side*(widen+.066*drop)-.34*yaw*dv
+        if muscle is not None:
+            reach,corners=muscle
+            # Pull the near and far nasolabial folds by different amounts.
+            # Move only low frequencies outside the inner lip seam. Do not
+            # impart the decoder's horizontal correction to the jaw contour.
+            k=(side+1.)*.5
+            weight=reach[0]*(1.-k)+reach[1]*k
+            stretch=np.clip(state.width-.357,-.065,.065)
+            cheek=fold*weight
+            pull_x=corners[0,0]*(1.-k)+corners[1,0]*k
+            pull_y=corners[0,1]*(1.-k)+corners[1,1]*k
+            du+=cheek*(side*.083*stretch+.19*np.clip(pull_x,-.017,.017))
+            dv+=cheek*(.31*pull_y-.066*stretch+.036*drop)
+            # Submental soft tissue responds to a rounded lower lip.
+            pouch=smooth((v-state.shift-.063)/.076)*smooth((chin-v)/.14)
+            pouch*=smooth((.222-rad)/.175)
+            dv+=pouch*(.065*state.jaw-.032*stretch)
         return du,dv
 
     l=max(0,round(x-.62*span));r=min(img.shape[1],round(x+.62*span)+1)

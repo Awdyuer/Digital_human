@@ -1,4 +1,4 @@
-"""Assemble Server 1.9 separately. Leave earlier installations untouched."""
+"""Assemble Server 2.0 separately. Leave earlier installations untouched."""
 from pathlib import Path
 import json
 import shutil
@@ -26,7 +26,9 @@ def publish(source,target):
 
 here = Path(__file__).resolve().parent
 src = here.parent
-dest = src/'ServerV19'
+# The geometry-only experiment never overwrites a shipping installation.
+geometry_only='--geometry-only' in sys.argv
+dest = src/'review20'/'geometry-only' if geometry_only else src/'ServerV20'
 pack = src/'WindowsV031/app'
 cache = src/'review12/pack'
 manifest = cache/'actions12.json'
@@ -36,7 +38,7 @@ if '--rebuild' in sys.argv or not manifest.exists():
     build()
 records = json.loads(manifest.read_text('utf8'))
 assert set(records)=={'7','8','9','10'}
-dest.mkdir(exist_ok=True)
+dest.mkdir(exist_ok=True,parents=True)
 for name in ('assets','examples'):
     if not (dest/name).exists():
         shutil.copytree(pack/name,dest/name)
@@ -46,7 +48,7 @@ for code in PLATES:
 for name in ('engine.py','speech.py','compose.py','contact.py','accelerate.py','writing.py','cloud.py'):
     publish(src/name,dest/name)
 for name in ('lama256.onnx','fastsam-s.onnx','yolo11n-seg.onnx','LaMa-LICENSE.txt','InstanceModels.txt','AGPL-3.0.txt'):
-    model = src.parent/'FeatherPocket/V0626/assets'/name
+    model = src.parent/'FeatherPocket/V0625/assets'/name
     if model.stat().st_size<1024 and name.endswith('.onnx'):
         raise ValueError(f'Model weights missing: {name}')
     target = dest/'assets'/name
@@ -54,7 +56,8 @@ for name in ('lama256.onnx','fastsam-s.onnx','yolo11n-seg.onnx','LaMa-LICENSE.tx
         publish(model,target)
 publish(src/'lip_detail03.onnx',dest/'assets/lip_detail.onnx')
 train=src/'review18/training'
-def verified(name,report):
+training20=src/'review20/training'
+def verified(name,report,train=train):
     file=train/name
     expected=json.loads((train/report).read_text('utf8'))['sha256']
     if hashlib.sha256(file.read_bytes()).hexdigest()!=expected:
@@ -62,7 +65,19 @@ def verified(name,report):
     publish(file,dest/'assets'/name)
 verified('mouth_meter.onnx','meter.json')
 verified('enamel.onnx','enamel.json')
-verified('feathertalk_256.onnx','training.json')
+verified('lip_points.onnx','detector.json',training20)
+decoder=train if geometry_only else training20
+calibration=training20/'calibration'
+if not geometry_only and (calibration/'training.json').is_file():
+    sys.path.insert(0,str(here/'training'))
+    from geometry20 import accept_calibration
+    report=json.loads((calibration/'training.json').read_bytes())
+    if (report.get('parent')!=hashlib.sha256((training20/'feathertalk_256.pth').read_bytes()).hexdigest()
+            or not report.get('selected') or report['onnx_max_abs']>=.001
+            or not accept_calibration(report['selected_val'],report['initial_val'])):
+        raise ValueError('校准权重与当前训练结果不匹配，请重新执行 train20.py --refine')
+    decoder=calibration
+verified('feathertalk_256.onnx','training.json',decoder)
 for weights in ('feathertalk_192.onnx','kokoro_timing.onnx'):
     model=src/'review15'/weights
     if weights=='feathertalk_192.onnx':
@@ -88,11 +103,15 @@ try:publish(Path(tmp.name),dest/'hands03.npy')
 finally:Path(tmp.name).unlink(missing_ok=True)
 for name in ('actions12.json','blink12.npz'):
     publish(cache/name,dest/'assets'/name)
-from build_faces import build as build_faces, ACTIONS
+from build_faces import build as build_faces, meshes, ACTIONS
 tracks=build_faces(dest/'assets',force='--rebuild' in sys.argv)
 for a in ACTIONS:
     publish(tracks/f'face{a}.npy',dest/'assets'/f'face{a}.npy')
 publish(tracks/'faces.json',dest/'assets'/'faces.json')
+mesh=meshes(dest/'assets',force='--rebuild' in sys.argv)
+for a in ACTIONS:
+    publish(mesh/f'mesh{a}.npy',dest/'assets'/f'mesh{a}.npy')
+publish(mesh/'meshes.json',dest/'assets'/'meshes.json')
 for name in ('service.py','direction.py','lips.py','gestures.py','support.py','shadow.py','speaker.py','start.cmd',
              'index.html','studio.js','studio.css','README.md','requirements.txt','Dockerfile','compose.yaml','.dockerignore'):
     publish(here/name,dest/name)

@@ -21,7 +21,7 @@ from pydantic import ValidationError
 class LocalStudio(unittest.TestCase):
     def test_available_presets_and_input_boundaries(self):
         opts=service.options()
-        self.assertEqual(opts['version'],'1.9')
+        self.assertEqual(opts['version'],'2.0' if Path(os.environ['STUDIO_TEST_BUILD']).name in ('ServerV20','ServerV20-build') else '1.9')
         self.assertEqual(len(opts['backgrounds']),6)
         for key in opts['backgrounds']:
             thumb=cv.imdecode(np.frombuffer(service.backdrop(key).body,np.uint8),cv.IMREAD_COLOR)

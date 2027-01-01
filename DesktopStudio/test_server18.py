@@ -14,8 +14,9 @@ class Export18(unittest.TestCase):
     def test_compatible_model_selection_and_cpu_export(self):
         import service
         from natural import visual,model_size
-        current=os.environ['STUDIO_TEST_BUILD']=='ServerV19'
-        self.assertEqual(service.app.version,'1.9' if current else '1.8')
+        release=os.path.basename(os.environ['STUDIO_TEST_BUILD']).removesuffix('-build')
+        current=release in ('ServerV19','ServerV20')
+        self.assertEqual(service.app.version,{'ServerV20':'2.0','ServerV19':'1.9','ServerV18':'1.8'}[release])
         cfg=service.Settings(name='红鞋',text='试试看',preset='high')
         self.assertEqual(cfg.lip_quality,'auto' if current else 'natural')
         self.assertEqual(model_size(dict(detail=True)),256)

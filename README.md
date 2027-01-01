@@ -2,6 +2,8 @@
 
 [Android V0.6.25](FeatherPocket/V0625/README.md) 支持中英双语离线配音、口型合成、字幕和商品视频制作。
 
+[Server 2.0 口型修复与升级说明](DesktopStudio/server/README.md) 提供侧脸贴合、快速闭唇和停顿防抖。组装需要已有的服务端运行包。
+
 ## 本地构建
 
 准备 Windows、PowerShell 7、Git LFS、JDK 17、Android SDK 36（Build Tools 36.0.0）和 Python 3。在仓库根目录执行以下命令，下载模型、运行素材和构建依赖。
