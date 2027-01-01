@@ -40,6 +40,22 @@ def observe(out):
     return points
 
 
+def sharpen_mouth(image, mask, amount=0.16):
+    """Restore restrained local edge detail in generated lips and enamel.
+
+    The decoder output is intentionally smooth. Recover only high-frequency
+    detail inside the supplied mouth mask and leave surrounding skin untouched.
+    """
+    if image is None or mask is None or not np.any(mask):
+        return image
+    amount=float(np.clip(amount, 0., .28))
+    if amount <= 0.: return image
+    src=np.asarray(image, dtype="f")
+    blur=cv.GaussianBlur(src, (0,0), max(.65, .008*min(src.shape[:2])))
+    residual=np.clip(src-blur, -12., 12.)
+    m=np.clip(np.asarray(mask, dtype="f"), 0., 1.)[...,None]
+    return np.clip(src + amount*residual*m, 0., 255.)
+
 def measured_shape(shape,points,closing):
     """Prefer visible inner contours near a seal, reject damaged observations."""
     if points is None:return shape

@@ -7,7 +7,7 @@ from engine import A, smooth
 from articulation import SpeechFrames, detail
 from face_pose import track_for, ROLL, LEFT, RIGHT, TRUST, NEUTRAL, SOURCE_WIDTH
 from linkage import Motion
-from lip_fit import Fit,skin_mix,cover_shadow,observe,seal_uv
+from lip_fit import Fit,skin_mix,cover_shadow,observe,seal_uv,sharpen_mouth
 
 # New neutral frames are picked from the same source as the driven lip contour.
 CLOSED = NEUTRAL.copy()
@@ -359,6 +359,10 @@ class LipBlend(SpeechFrames):
             tint=.49+.51*smooth((oval-.59)/.63)
             pred+=correction*tint[:,:,None]*(1.-rest)
             detail(pred,oval,turn,rest)
+            # Recover a small amount of decoder edge detail without sharpening
+            # the surrounding skin or changing a closed-mouth pause.
+            crisp=smooth((1.18-oval)/.42)*(1.-rest)
+            pred=sharpen_mouth(pred,crisp,.15*(1.-.35*turn))
             far=None
             if extreme>.004:
                 # The profile donor in classic takes is sharper than the

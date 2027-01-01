@@ -6,6 +6,8 @@ import os
 import secrets
 import re
 import tempfile
+import shutil
+import wave
 import subprocess
 import sys
 import threading
@@ -54,7 +56,9 @@ class Settings(BaseModel):
     sub: bool=True
     size: int=Field(100,ge=50,le=160)
     category: str="auto"
-    speed: float=Field(1.2,ge=.8,le=1.6)
+    speed: float=Field(1.3,ge=.8,le=1.6)
+    # 18 seconds is the normal delivery length. Set 0 for the original audio duration.
+    target_seconds: Literal[0,18]=18
     zh: Literal[11,17]=17
     en: Literal[0,1]=0
     tone: Literal[0,1,2]=1
@@ -124,6 +128,44 @@ class Speaker:
 
 
 speaker=Speaker()
+
+def normalize_voice(path, settings):
+    """Fit a normal-length voice to the requested delivery length without
+    slowing a short script into unnatural syllables. Mouth analysis consumes
+    this same file, so video and phoneme timing remain identical."""
+    target=int(settings.get('target_seconds') or 0)
+    if target not in (0,18):
+        raise ValueError('时长只能选择原始时长或 18 秒')
+    if not target:
+        return None
+    try:
+        with wave.open(str(path),'rb') as stream:
+            duration=stream.getnframes()/max(1,stream.getframerate())
+    except (OSError,wave.Error):
+        return None
+    # A short script needs more copy. Do not create an obviously slow voice.
+    if duration < 12.0 or abs(duration-target) < .18:
+        return round(duration,3)
+    ratio=duration/target
+    factors=[]
+    while ratio>2.0:
+        factors.append(2.0); ratio/=2.0
+    while ratio<.5:
+        factors.append(.5); ratio/=.5
+    factors.append(ratio)
+    ff=os.getenv('STUDIO_FFMPEG') or shutil.which('ffmpeg')
+    if not ff:
+        raise ValueError('18 秒配音需要 ffmpeg')
+    temp=path.with_name(path.stem+'.target.wav')
+    filt=','.join(f'atempo={x:.8f}' for x in factors)
+    proc=subprocess.run([ff,'-v','error','-y','-i',str(path),'-af',filt,str(temp)],
+                        capture_output=True)
+    if proc.returncode or not temp.is_file():
+        temp.unlink(missing_ok=True)
+        raise ValueError('无法将配音调整到 18 秒')
+    os.replace(temp,path)
+    return target
+
 wake=threading.Event()
 
 
@@ -148,6 +190,8 @@ def render(job,cancel):
     with tempfile.TemporaryDirectory(prefix="attempt-",dir=root) as tmp:
         audio=Path(tmp)/"voice.wav"
         segments=speaker.render(settings,audio,check)
+        actual_duration=normalize_voice(audio,settings)
+        if actual_duration is not None: settings["voice_duration"]=actual_duration
         check()
         cfg=dict(settings,height=height,fps=fps,detail=hd,gpu=False,smart=True,
                  audio=str(audio),out=tmp,_segments=segments if settings['delivery']!='original' else [],
@@ -232,6 +276,7 @@ def options():
                 mix_groups=mix_groups(),mix_hints={k:v.hint + (' 落地商品改用全身动作。' if v.floor else '')
                                                 for k,v in story.THEMES.items()},
                 motions=story.MODES,deliveries=prosody.STYLES,labels=LABELS,default_mix=Settings.model_fields['mix'].default,
+                durations=[0,18],default_duration=Settings.model_fields['target_seconds'].default,default_speed=Settings.model_fields['speed'].default,
                 deepseek=bool(PASSWORD and os.getenv("DEEPSEEK_API_KEY")))
 
 @app.get("/api/backgrounds/{code}")
@@ -356,8 +401,10 @@ def listen(data:Settings):
     with tempfile.TemporaryDirectory(dir=DATA) as tmp:
         path=Path(tmp)/'demo.wav'
         try:
-            speaker.render(data.model_dump(),path,preview=True)
-            cfg=dict(data.model_dump(),audio=str(path))
+            settings=data.model_dump()
+            speaker.render(settings,path,preview=True)
+            normalize_voice(path,settings)
+            cfg=dict(settings,audio=str(path))
             wav,pcm=audio(cfg,Path(tmp),lambda:None)
             return Response(wav.read_bytes(),media_type='audio/wav',
                             headers={'X-Duration':str(round(len(pcm)/16000,4)),'Cache-Control':'no-store'})

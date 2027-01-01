@@ -62,7 +62,7 @@ async function ask(title,note,ok='确认'){
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close(''))
 const items=[],own=['name','points','group','text','category','size','emphasis']
 const flags=['blink','expression','gaze','sub','follow','adaptive']
-const controls=['preset','lip_quality','mix','studio','speed','zh','en','tone','motion','delivery',...flags]
+const controls=['preset','lip_quality','mix','studio','speed','zh','en','tone','motion','delivery','target_seconds',...flags]
 let options,active,initialDemo,view='original',mediaUrl,seq=0,voiceSeq=0,playUrl,lock=false,selection
 function tab(key){
  for(const b of el('tabs').children){
@@ -79,7 +79,7 @@ function config(p){
  c.background=c.studio==='source'?'studio':c.studio
  c.studio=c.studio!=='source'
  c.draft_style=Math.max(0,el('style').selectedIndex)
- for(const f of ['speed','zh','en','tone'])c[f]=+c[f]
+ for(const f of ['speed','zh','en','tone','target_seconds'])c[f]=+c[f]
  return c
 }
 function product(){
@@ -102,7 +102,7 @@ function summaries(){
  el('number').textContent=items.length+' 件'
  const orig=el('delivery').value==='original'
  el('emphasis').disabled=orig
- el('voiceTip').textContent=orig?'保留原声节奏，重读词暂不生效。':'默认强调商品名。中英文分行后会分别使用对应声音。'
+ el('voiceTip').textContent=orig?'保留原声节奏，重读词暂不生效。':(el('target_seconds').value==='18'&&el('text').value.trim().length<90?'18秒建议填写约90–130个中文字符，当前会保持自然语速并可能短于18秒。':'默认强调商品名。中英文分行后会分别使用对应声音。')
  el('gaze').disabled=!el('expression').checked
  el('adaptive').disabled=el('preset').value!=='high'
  const fast=el('preset').value==='fast'
@@ -501,6 +501,7 @@ async function applyTemplate(row,copy){
    if(flags.includes(f))el(f).checked=cfg[f]
    else if(f==='studio')selectScene(cfg[f]===false?'source':cfg.background||'studio')
    else if(f==='lip_quality')el(f).value=cfg[f]||'natural'
+   else if(f==='target_seconds')el(f).value=String(cfg[f]??18)
    else el(f).value=cfg[f]
  }
  el('style').selectedIndex=cfg.draft_style??0

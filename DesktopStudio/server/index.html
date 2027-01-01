@@ -120,8 +120,10 @@
         <label for="delivery">语气</label><select id="delivery"></select>
         <label for="emphasis">重读词</label><input id="emphasis" maxlength="100" placeholder="多个词用逗号隔开">
         <p id="voiceTip">默认强调商品名。中英文分行后会分别使用对应声音。</p>
-        <div class="row"><label for="speed">语速</label><output id="speedOut">1.2×</output></div>
-        <input type="range" min=".8" max="1.6" step=".05" value="1.2" id="speed">
+        <div class="row"><label for="speed">语速</label><output id="speedOut">1.3×</output></div>
+        <input type="range" min=".8" max="1.6" step=".05" value="1.3" id="speed">
+        <label for="target_seconds">成片时长</label><select id="target_seconds"><option value="18" selected>约 18 秒（推荐）</option><option value="0">按文案原始时长</option></select>
+        <small>18 秒建议填写约 90–130 个中文字符。短文案会保持自然语速。</small>
         <label for="tone">音质</label><select id="tone"><option value="0">原声</option><option value="1" selected>柔和</option><option value="2">清晰</option></select>
         <button id="listen2" class="soft wide"><i data-icon="listen"></i>试听配音</button>
       </section>
