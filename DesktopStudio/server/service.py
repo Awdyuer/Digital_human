@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-os.environ.setdefault("STUDIO_THREADS","2")
+os.environ.setdefault("STUDIO_THREADS","4")
 ROOT = Path(__file__).resolve().parent
 if sys.platform == "win32":
     os.environ.setdefault("STUDIO_FFMPEG",str(ROOT.parent/"WindowsV031/app/ffmpeg.exe"))

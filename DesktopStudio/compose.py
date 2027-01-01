@@ -318,7 +318,10 @@ def _export(cfg,item,progress,check,preview=False):
         if gpu:scene.gpu=projector()
         if scene.gpu:path+=' / OpenCL'
         cfg['backend']=path
-        codec=['h264_nvenc','-preset','p5','-rc','vbr','-cq','17','-b:v','0'] if hw else ['libx264','-preset','veryfast','-crf','17']
+        # Keep the normal quality, but permit a faster local iteration pass
+        # through STUDIO_X264_PRESET. This only changes encoding speed.
+        x264_preset=os.getenv('STUDIO_X264_PRESET','veryfast')
+        codec=['h264_nvenc','-preset','p5','-rc','vbr','-cq','17','-b:v','0'] if hw else ['libx264','-preset',x264_preset,'-crf','17']
         movie=folder/'output.mp4'
         command=[str(FF),'-v','error','-f','rawvideo','-pix_fmt','yuv420p' if res=='1080x1920' else 'bgr24','-s',res,'-r',str(fps),'-i','pipe:0','-i',str(wav),'-c:v',*codec,'-pix_fmt','yuv420p','-threads',os.getenv('STUDIO_THREADS','4'),'-c:a','aac','-b:a','160k','-movflags','+faststart',str(movie)]
         with (folder/'encode.log').open('wb') as log:

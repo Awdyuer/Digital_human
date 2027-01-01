@@ -275,8 +275,22 @@ def setup(take, length, floor, offset=0., pauses=None, blink=True, themed=False)
         grounding.locate(take,first)
 
 
+def _camera_push(phase):
+    """A small eased push followed by a settle, shared by presenter shots.
+
+    The source actions already contain the head and hand motion.  Camera
+    motion therefore stays deliberately below five percent so it supports
+    the gesture without making the presenter appear to bounce or jump at a
+    cut.  Returning zero for the fixed-camera mode keeps that mode exact.
+    """
+    phase=float(np.clip(phase,0.,1.))
+    push=float(smooth(min(1.,phase/.72)))
+    settle=float(smooth((phase-.72)/.28))
+    return .75*push-.38*settle
+
+
 def camera(take, time, phase, floor):
-    """Damp slow sideways drift but leave natural head turns and nods intact."""
+    """Damp sideways drift and add a restrained, eased push-in."""
     w, x, y = take.base
     pos = min(239., 24*(time+take.start))
     k = min(238, int(pos))
@@ -284,6 +298,7 @@ def camera(take, time, phase, floor):
     if getattr(take,'steady',False):
         phase=0.
         moving=take.base
+    push=_camera_push(phase)
     if floor:
         scale = min(.788, 86/w)
         target = {8:213,9:452}.get(take.a,507)
@@ -292,27 +307,27 @@ def camera(take, time, phase, floor):
     x += .43*(moving[1]-x)
     if take.a in (7,8,9):
         # Preserve the empty display half and the full fingertips on both sides.
-        scale = {7:1.15,8:1.15,9:1.015}[take.a]*(1+.009*smooth(phase))
+        scale = {7:1.15,8:1.15,9:1.015}[take.a]*(1+.035*push)
         target = {7:493,8:227,9:360}[take.a]
         return scale, target-x*scale, 302-y*scale
     if take.a==10:
         # The full-height source matches A01-A03. Leave shoulder and arm
         # room when cutting back to the host from a detail insert.
-        scale=1.45*(1+.012*smooth(phase))
+        scale=1.45*(1+.04*push)
         return scale,360-x*scale,332-y*scale
     if getattr(take, 'themed', False) and take.a < 6:
         # At the legacy crop the wave exits the side of frame and both
         # the supporting palms and the purchase gesture fall behind the desk.
-        scale = (1.29 if take.a == 5 else 1.39)*(1+.012*smooth(phase))
+        scale = (1.29 if take.a == 5 else 1.39)*(1+.04*push)
         return scale, 360-x*scale, 271-y*scale
     if getattr(take, 'themed', False) and take.a in (12,14,15):
         # Only the outstretched-hand take has intact side margins. Keep
         # the other two edge-to-edge so cropped sleeves never float.
-        scale = (.92 if take.a == 14 else 1.)*(1+.009*smooth(phase))
+        scale = (.92 if take.a == 14 else 1.)*(1+.03*push)
         return scale, 360*(1-scale), -90 if take.a == 14 else -105
     close = take.a >= 11
     scale = np.clip(201/w, 1.04 if close else 1.52, 2.08)
-    scale *= 1+.014*smooth(phase)
+    scale *= 1+.045*push
     dx = 360-x*scale
     if close:
         dx = np.clip(dx, 720*(1-scale), 0)
