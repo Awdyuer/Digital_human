@@ -166,6 +166,24 @@ def normalize_voice(path, settings):
     os.replace(temp,path)
     return target
 
+
+def rescale_segments(segments, old_duration, new_duration):
+    """Move TTS segment boundaries with the audio after time-stretching."""
+    if not segments or old_duration <= 0 or new_duration <= 0:
+        return segments
+    scale = new_duration / old_duration
+    if abs(scale - 1.0) < 1e-6:
+        return segments
+    adjusted=[]
+    for segment in segments:
+        if len(segment) < 3:
+            adjusted.append(segment)
+            continue
+        start,end = float(segment[0])*scale, float(segment[1])*scale
+        item=[round(start,5),round(end,5),*segment[2:]]
+        adjusted.append(item)
+    return adjusted
+
 wake=threading.Event()
 
 
@@ -190,7 +208,11 @@ def render(job,cancel):
     with tempfile.TemporaryDirectory(prefix="attempt-",dir=root) as tmp:
         audio=Path(tmp)/"voice.wav"
         segments=speaker.render(settings,audio,check)
+        with wave.open(str(audio),'rb') as stream:
+            original_duration=stream.getnframes()/max(1,stream.getframerate())
         actual_duration=normalize_voice(audio,settings)
+        if actual_duration is not None and original_duration >= 12.0:
+            segments=rescale_segments(segments,original_duration,actual_duration)
         if actual_duration is not None: settings["voice_duration"]=actual_duration
         check()
         cfg=dict(settings,height=height,fps=fps,detail=hd,gpu=False,smart=True,
